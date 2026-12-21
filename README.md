@@ -1,0 +1,178 @@
+# Claude 远程配置切换 · Orca 插件
+
+在 Orca 右侧边栏里，批量切换**本机**和**多台 SSH 服务器**上 Claude Code 的模型配置（`~/.claude/settings.json` 与 `~/.claude.json` 里的 Base URL、模型、API Key）：模板管理、并行切换、变更预览、自动备份、一键回滚。
+
+这是独立版 ClaudeRemoteSwitch（一个 Windows 桌面程序）的 Orca 插件实现，两者互不影响；插件的配置和密钥由插件自己保管，可以从独立版一键导入。
+
+## English
+
+Switch the Claude Code model configuration (`~/.claude/settings.json` and `~/.claude.json`: Base URL, model, API key) on this computer and on many SSH servers at once, from a panel in Orca's right sidebar.
+
+- **Templates**: name, Base URL, model, credential type, API key (kept in Orca's encrypted secret store) and the full settings JSON.
+- **Switch**: tick the nodes, preview what changes on each, run in parallel, cancel any time. Every write is backed up first and can be rolled back.
+- **Safe by default**: a node's own `hooks`, `statusLine` and `modelSettings` are never replaced unless you ask for it. API keys never appear in logs, in the UI or on a command line.
+- **Optional check**: after a switch, ask each provider with one tiny request whether the key and the model are accepted.
+- **Linked to Orca**: servers that have projects in Orca but are not nodes yet are offered as candidates.
+
+**Requirements**: Orca 1.4.291 or newer, on Windows (the only platform it has been tested on); passwordless SSH to the servers (`~/.ssh/config`, default keys or an agent); `python3` or `python` on each server.
+
+**Install**: `orca plugin install <owner>/<repo>`, and approve the access it lists. To try a local folder: `orca plugin dev load <dir>`.
+
+**Use**: open the panel from the status bar ("Claude 切换") or with `orca plugin open <plugin-key>`. Add nodes (or import them from the standalone app) under 节点 / 设置, create a template under 模板, then switch under 切换.
+
+**What happens on a server**: the plugin pipes a small Python script over `ssh`; it backs up, merges and atomically writes the two files. Nothing is installed on the servers, and the plugin makes no other network connections.
+
+The interface is in Chinese; the rest of this README is the Chinese documentation. License: MIT.
+
+## 快速开始
+
+1. **加载插件**（开发目录方式，已加载则跳过）：
+
+   ```sh
+   cd orca-claude-switch
+   orca plugin dev load .            # 首次会打印需要的权限和 --approve 命令
+   ```
+
+   也可以在 Orca 的 设置 → 插件 → Development folders… 里添加本目录。
+
+2. **打开面板**：点底部状态栏的 “Claude 切换”，或运行命令 `orca plugin open local.claude-switch`。
+
+3. **导入现有配置**：设置 → 从 ClaudeRemoteSwitch 导入 → 检查现有配置 → 导入（可勾选“同时迁移 API Key”）。
+
+4. **切换**：切换 → 选模板、勾节点 → 切换到 … → 看一遍变更预览 → 确认切换。进度和每台的结果显示在下方，状态栏同步显示进度。
+
+## 六个页签
+
+| 页签 | 内容 |
+| --- | --- |
+| 总览 | 每台节点当前用的模型、Base URL、凭据类型、密钥是否已批准。上方四块数字可以当筛选用，下方搜索框按节点、模型、模板过滤；点一行展开全部配置 |
+| 切换 | 选模板、勾节点（可“全选 / 清空 / 不在 X 上 / 在 X 上”）、选择下面三个选项；确认时先显示每台会变什么；可取消；下方是最近切换记录 |
+| 节点 | 新增 / 编辑 / 删除节点，保存并测试；从 `~/.ssh/config` 或 Orca 自己的 SSH 主机批量添加 |
+| 模板 | 新建、编辑、另存、删除模板；常用字段与完整 settings JSON 双向同步；从节点导入；导出不含密钥的 JSON |
+| 备份 | 列出某台节点的时间戳备份，选一份恢复（恢复前会再备份一次当前文件） |
+| 设置 | 默认是否保留其他设置、并行数、单节点超时；从独立版导入 |
+
+### 切换页的三个选项
+
+- **保留节点上的其他设置**（默认开）：只替换模型、Base URL、凭据等受管字段；关闭则用模板完整覆盖 `settings.json`。
+- **同时应用模板里的 hooks、statusLine、modelSettings**（默认关，模板里有这些时才出现）：默认不应用，节点保留自己的 hooks、状态栏和模型设置；勾选后模板里的这些会整块覆盖节点上的同名设置。变更预览里会写明"将覆盖"还是"不应用"。
+- **切换后验证配置可用**（默认关）：每台切换成功后，向供应商发一次最小请求，确认密钥和模型可用（消耗极少的额度）。验证不通过不会撤销切换，只在结果里标出。
+
+## 和左侧项目栏的联动
+
+插件会找出**Orca 里有项目、但还不是节点**的服务器，在面板顶部显示“发现 N 台新服务器”，确认后才成为节点，“忽略”则以后不再提示。
+
+- 左侧栏里那些远程项目放在配对的 Orca 服务器上，插件会逐台询问它们有哪些项目（`orca project setups --environment …`），所以新建的项目不需要在插件里再配置一遍。
+- 插件在三种时候检查：面板打开时、Orca 新建工作区时、每 2 分钟一次。
+- 服务器不在 `~/.ssh/config` 里时会有标记，按钮变成“填写地址”：点它不会建节点，而是打开节点表单（名称已填、主机留空，并提示填写实际地址），保存后才成为节点。
+- 已经是节点的服务器不会提示：按地址匹配，所以用 IP 和用别名算同一台。
+
+## 工作方式
+
+- **远程节点**：用本机的 `ssh`（Windows 自带 OpenSSH），把 `src/remote.py` 从标准输入送到节点上的 `python3 -`（没有 `python3` 时改用 `python`）执行。脚本负责备份、合并和原子写入，返回一行 JSON 结果。
+- **本机节点**：`src/local.ts` 在插件进程内完成同样的事，不需要 Python。
+- **密钥**：存在 Orca 插件的加密密钥库（系统密钥库）里。切换时密钥只随脚本经 SSH 标准输入送到节点，不出现在命令行、日志或界面中；节点返回的结果、报错和插件日志都不含密钥。
+- **SSH**：沿用 `~/.ssh/config`、默认密钥和 ssh-agent；端口填 0、用户和私钥留空即完全按 SSH 配置。首次连接记录主机密钥（`accept-new`），之后密钥变化会被拒绝。不支持密码登录。
+
+### 写入规则（与独立版一致）
+
+- 写入前在同目录生成 `settings.json.<时间戳>.bak` 和 `.claude.json.<时间戳>.bak`。
+- “保留其他设置”开启时，只清理并替换受管的 env 字段（`ANTHROPIC_BASE_URL`、两种凭据、各 `ANTHROPIC_DEFAULT_*_MODEL`、`CLAUDE_CODE_*` 等）和顶层的 `model`、`effortLevel`，其余原样保留（`hooks`、`statusLine`、`modelSettings` 见上面的选项）。
+- `.claude.json` 只合并 `hasCompletedOnboarding`、`penguinModeOrgEnabled` 和 `customApiKeyResponses`（按 Claude Code 的标准记录密钥末 20 位），项目历史等全部保留。
+
+### 相对独立版多做的那几件事
+
+来自对社区插件做法的借鉴（见文末）：
+
+- 写入前先 `fsync` 再原子替换；配置文件是符号链接时写穿链接而不是把链接替换掉。
+- 切换前先读 `.claude.json`：它读不出来或格式不对时，`settings.json` 一个字都不会动；第二步写入失败时，把 `settings.json` 放回备份。
+- 同一个节点同一时间只允许一个切换任务。
+- 节点报错里内嵌的载荷（base64）会被抹掉，避免密钥随 Python traceback 回到界面或日志。
+
+## 从独立版导入
+
+设置 → 从 ClaudeRemoteSwitch 导入：
+
+- 读取 `%APPDATA%\ClaudeRemoteSwitch\config.json` 的节点和模板（已有的同名项不覆盖）；
+- 勾选“同时迁移 API Key”时，用 Windows DPAPI 解密独立版的 `secrets.dpapi`，把密钥转存到插件的密钥库。解密只在本机、当前用户下进行，密钥不会显示在界面里。
+
+## 面板
+
+面板是 HTML 面板（`src/panel/`），不是 Orca 的“组件面板”：组件面板由 Orca 自己绘制，不能自定义样式和动画。HTML 面板用 Orca 的主题变量（`--orca-*`）取色，所以深色、浅色和主题切换都跟着 Orca；动画只用 CSS，并在系统开启“减少动态效果”时全部关闭。
+
+- 状态在 `src/panel/store.ts`，只通过 `src/protocol.ts` 的请求和事件与 worker 通信；
+- 视图在 `src/panel/views/`，是纯函数：输入状态，输出 HTML；`src/panel/dom.ts` 只重画变化的部分，列表行按 key 保留，所以能播放进入、展开和状态变化的动画；
+- 表单是“原生输入”：输入时不重画，保存时一次读取。
+
+## 开发
+
+没有构建步骤：Orca 直接运行 `src` 下的 TypeScript。
+
+```sh
+orca plugin validate .        # 校验清单
+orca plugin test .            # 80 个测试：Node 与 Python 两套实现逐项对照、SSH 传输、任务、导入、worker、面板状态与格式化
+npm run ui                    # 在无头 Edge 里点一遍所有页签并截图（.orca/shots/ui-*.png），用 tools/preview.mjs 的替身数据
+npm run preview               # 浏览器里打开面板（替身数据），不依赖 Orca
+orca plugin dev load .        # 加载为开发插件；之后保存文件即热重载
+orca plugin dev request . cs.state --json     # 像面板那样调用 worker
+orca plugin shot local.claude-switch          # 截一张 Orca 实际绘制的面板
+orca plugin logs local.claude-switch          # 插件日志
+orca plugin dev unload .      # 从 Orca 移除
+npm install && npm run typecheck   # 可选：类型检查（需要 Node）
+```
+
+`npm install` 只装类型检查用的 TypeScript。**发布或 `orca plugin install <目录>` 之前请删掉 `node_modules`**，安装包会哈希目录里的每个文件。
+
+### 目录
+
+```text
+orca-plugin.json          清单：面板、命令、状态栏、权限（storage / secrets / notifications / workspace:read）
+src/worker.ts             worker：所有会碰节点、配置、密钥的逻辑
+src/protocol.ts           面板 ↔ worker 的请求与事件契约
+src/model.ts              数据模型与校验
+src/jobs.ts               切换任务与状态读取（并发、取消、进度、验证）
+src/candidates.ts         “有项目但还不是节点”的服务器
+src/preview.ts            切换前的变更预览
+src/ssh.ts                SSH 传输（参数、超时、取消、输出解析）
+src/local.ts              本机节点的实现（Node）
+src/remote.py             远程节点执行的脚本（基于独立版的脚本）
+src/remote.ts             载荷封装与结果解析
+src/store.ts              配置（插件存储）与密钥（插件密钥库）
+src/import.ts             从独立版、SSH 配置、Orca 主机列表导入
+src/panel/                HTML 面板：index.html、app.css、app.ts、store.ts、views/
+tools/                    预览与界面自检脚本（开发用，插件运行时不加载）
+assets/icon.png           插件图标
+```
+
+## 发布
+
+1. 把本目录推到 GitHub 仓库（所有者就是发布者，例如 `yangchenglin1023-lab/orca-claude-switch`）。
+2. 提交后打标签：`git tag v0.3.0 && git push origin v0.3.0`。
+3. 给仓库加主题：`gh repo edit <owner>/<repo> --add-topic orca-plugin`。
+
+之后插件会出现在 Orca 的社区目录里（自动检查，不是人工审核）。版本一旦收录就不能改，移动标签会被拒。只加仓库、不加主题的话，别人可以用 `orca plugin install <owner>/<repo>` 安装，不会上目录。
+
+注意：发布后插件的 key 从 `local.claude-switch` 变成 `<owner>.claude-switch`，本机开发目录里的节点、模板和密钥不会自动带过去，需要从独立版重新导入一次。
+
+## 已知限制
+
+- 只支持免密 SSH；远端要有 `python3` 或 `python`。
+- 只在 Windows 上测试过。代码里没有写死 Windows 的地方（DPAPI 导入密钥除外，它只在 Windows 可用），但 macOS 和 Linux 没有验证。
+- 界面只有中文。
+- 面板每次打开都会检测一遍所有节点。
+- 面板关闭后，正在进行的切换由 worker 继续；面板每 2 秒向 worker 询问一次进度。如果 Orca 在此期间重启了 worker，任务会中断（已切换的节点不回滚，可从备份恢复）。
+- 没有对 `settings.json` 加文件锁：插件写入的同时，节点上运行的 Claude Code 若也在改设置，可能互相覆盖（两边都会留备份）。
+- 面板切到别的侧栏页签时会保持运行（`whenHidden: keep`），但 Orca 仍可能回收长时间隐藏的页面；未保存的表单内容会丢。
+
+## 借鉴与取舍
+
+调研了 Orca 官方目录（46 个，全是主题、语法、图标、编辑器）和社区目录（1300 多个），**没有现成插件**能同时做到“多台远程服务器 + 本机、模板化、备份回滚”地切换 Claude Code 模型配置。最接近的几个：
+
+| 插件 | 做了什么 | 没覆盖的部分 |
+| --- | --- | --- |
+| `pawelkiszczak.harness-switchboard` | 把本地推理引擎写进 18 种 harness 的 `settings.json` | 只改本机 |
+| `senadaruc.grazr` | 多台主机之间轮换 Claude 账号 | 轮换的是登录凭据，不是 Base URL / 模型；没有模板 |
+| `boluwei54-code.model-manager` | 切换 Claude / Codex 的 API 供应商 | 改的是 Orca 的启动命令，只支持 macOS |
+| `erom.agent-profiles` | 用 `agent.launch.before` 钩子给新启动的 agent 注入模型和供应商 | 覆盖不到已恢复的会话和 SSH / WSL 上的工作区 |
+
+采用的做法：原子写入 + `fsync`、符号链接写穿、失败回滚、密钥用插件密钥库且不回传面板、远端用 `ssh` + 标准输入送脚本（不部署任何东西）、主机列表从 `orca host list` 读取。没有采用的：文件锁（陈旧锁会挡住正常切换）、切换前写日志文件、启动钩子注入（覆盖不全，且只影响 Orca 启动的 agent）。

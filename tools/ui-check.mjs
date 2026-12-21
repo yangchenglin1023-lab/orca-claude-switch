@@ -1,0 +1,384 @@
+// Drives the panel in headless Edge against the preview server (tools/preview.mjs): clicks
+// through every tab, checks what the page then shows, and saves a screenshot of each step to
+// .orca/shots/ui-*.png. Development only.
+//
+//   node tools/ui-check.mjs
+import { spawn } from 'node:child_process'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { startPreview } from './preview.mjs'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const root = path.resolve(here, '..')
+const shots = path.join(root, '.orca', 'shots')
+const WIDTH = Number(process.env.WIDTH ?? 460)
+const HEIGHT = Number(process.env.HEIGHT ?? 980)
+const PORT = 9300 + Math.floor(Math.random() * 500)
+
+const browsers = [
+  process.env.BROWSER,
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/google-chrome'
+].filter(Boolean)
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function launch() {
+  const profile = await mkdtemp(path.join(tmpdir(), 'claude-switch-ui-'))
+  let lastError = 'no browser found'
+  for (const file of browsers) {
+    let child
+    try {
+      child = spawn(
+        file,
+        [
+          '--headless=new',
+          `--remote-debugging-port=${PORT}`,
+          `--user-data-dir=${profile}`,
+          '--no-first-run',
+          '--no-default-browser-check',
+          '--disable-gpu',
+          '--hide-scrollbars',
+          `--window-size=${WIDTH},${HEIGHT}`,
+          'about:blank'
+        ],
+        { stdio: 'ignore', windowsHide: true }
+      )
+    } catch (error) {
+      lastError = String(error)
+      continue
+    }
+    for (let i = 0; i < 60; i += 1) {
+      await sleep(250)
+      try {
+        const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
+        const page = list.find((target) => target.type === 'page')
+        if (page) return { child, profile, wsUrl: page.webSocketDebuggerUrl }
+      } catch {
+        // Not listening yet.
+      }
+      if (child.exitCode !== null) break
+    }
+    child.kill()
+    lastError = `${file} did not start`
+  }
+  throw new Error(lastError)
+}
+
+const failures = []
+const check = (ok, what) => {
+  console.log(`${ok ? '✔' : '✖'} ${what}`)
+  if (!ok) failures.push(what)
+}
+
+await mkdir(shots, { recursive: true })
+const preview = await startPreview({ port: 0 })
+const browser = await launch()
+const ws = new WebSocket(browser.wsUrl)
+await new Promise((resolve, reject) => {
+  ws.onopen = resolve
+  ws.onerror = () => reject(new Error('cannot reach the browser'))
+})
+
+let nextId = 0
+const pending = new Map()
+const problems = []
+ws.onmessage = (event) => {
+  const message = JSON.parse(event.data)
+  if (message.id) {
+    pending.get(message.id)?.(message)
+    pending.delete(message.id)
+    return
+  }
+  if (message.method === 'Runtime.exceptionThrown') {
+    problems.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text)
+  } else if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') {
+    problems.push(message.params.args.map((arg) => arg.value ?? arg.description ?? '').join(' '))
+  } else if (message.method === 'Log.entryAdded' && message.params.entry.level === 'error') {
+    problems.push(`${message.params.entry.text} ${message.params.entry.url ?? ''}`)
+  }
+}
+const send = (method, params = {}) =>
+  new Promise((resolve, reject) => {
+    const id = ++nextId
+    pending.set(id, (message) => (message.error ? reject(new Error(message.error.message)) : resolve(message.result)))
+    ws.send(JSON.stringify({ id, method, params }))
+  })
+
+const js = async (expression) => {
+  const answer = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+  if (answer.exceptionDetails) throw new Error(answer.exceptionDetails.exception?.description ?? answer.exceptionDetails.text)
+  return answer.result.value
+}
+// Rows that are leaving stay in the page for a moment; count once they are gone.
+const count = async (selector) => {
+  for (let i = 0; i < 12 && (await js(`document.querySelectorAll('.is-leaving').length`)) > 0; i += 1) await sleep(60)
+  return js(`document.querySelectorAll(${JSON.stringify(selector)}).length`)
+}
+const exists = (selector) => js(`!!document.querySelector(${JSON.stringify(selector)})`)
+const click = async (selector) => {
+  const ok = await js(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.scrollIntoView({ block: 'center' }); el.click(); return true })()`)
+  if (!ok) throw new Error(`nothing to click: ${selector}`)
+  await sleep(120)
+}
+const clickText = async (selector, text) => {
+  const ok = await js(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((item) => item.textContent.trim().includes(${JSON.stringify(text)})); if (!el) return false; el.scrollIntoView({ block: 'center' }); el.click(); return true })()`)
+  if (!ok) throw new Error(`nothing to click: ${selector} with "${text}"`)
+  await sleep(120)
+}
+const type = async (selector, value) => {
+  const ok = await js(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
+  if (!ok) throw new Error(`nothing to type in: ${selector}`)
+  await sleep(80)
+}
+const waitFor = async (expression, what, timeout = 15_000) => {
+  const started = Date.now()
+  while (Date.now() - started < timeout) {
+    if (await js(expression)) return true
+    await sleep(100)
+  }
+  check(false, `timed out waiting for ${what}`)
+  return false
+}
+const shot = async (name) => {
+  const { data } = await send('Page.captureScreenshot', { format: 'png' })
+  const file = path.join(shots, `ui-${name}.png`)
+  await writeFile(file, Buffer.from(data, 'base64'))
+  console.log(`  · ${path.relative(root, file)}`)
+}
+
+try {
+  await send('Page.enable')
+  await send('Runtime.enable')
+  await send('Log.enable')
+  await send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 2, mobile: false })
+  await send('Page.navigate', { url: preview.url })
+
+  // ---- overview ---------------------------------------------------------------------------
+  await waitFor(`document.querySelectorAll('.node-row .dot.is-ok, .node-row .dot.is-missing').length === 6`, 'every node to be read')
+  check((await count('.node-row')) === 6, 'overview lists the six nodes')
+  check((await count('.candidates .candidate')) === 2, 'two servers with projects are offered as candidates')
+  check((await count('.tab')) === 6, 'six tabs')
+  await shot('01-overview')
+
+  await clickText('.tile', '无配置')
+  check((await count('.node-row')) === 1, 'the "无配置" tile filters to the one node without a config')
+  await clickText('.tile', '无配置')
+  check((await count('.node-row')) === 6, 'the tile again shows everything')
+
+  await type('[data-input="query"]', 'glm')
+  check((await count('.node-row')) === 2, 'searching "glm" leaves the two nodes on GLM')
+  await type('[data-input="query"]', '')
+  check((await count('.node-row')) === 6, 'clearing the search shows every node')
+
+  await click('.node-row .node-head')
+  check(await exists('.node-row.is-expanded .kv'), 'a node opens to show its whole config')
+  await sleep(400)
+  await shot('02-detail')
+
+  await click('.candidate [data-act="add-candidate"]')
+  await waitFor(`document.querySelectorAll('.node-row').length === 7`, 'the confirmed server to become a node')
+  check((await count('.candidates .candidate')) === 1, 'a confirmed candidate leaves the list; the other stays')
+
+  // The other server is not in ~/.ssh/config: it asks for an address instead of becoming a node.
+  check(await js(`document.querySelector('.candidate [data-act="add-candidate"]').textContent.trim() === '填写地址'`), 'a server outside the SSH config is offered "填写地址"')
+  await click('.candidate [data-act="add-candidate"]')
+  await waitFor(`!!document.querySelector('form[data-form="node"]')`, 'the node form to open')
+  check((await js(`document.querySelector('.tab.is-active').textContent.trim()`)) === '节点', 'the form opens on the nodes tab')
+  check((await js(`document.querySelector('form[data-form="node"] [name="name"]').value`)) === 'attendance', 'the name is filled in')
+  check((await js(`document.querySelector('form[data-form="node"] [name="host"]').value`)) === '', 'the host is left empty')
+  check(await js(`document.activeElement === document.querySelector('form[data-form="node"] [name="host"]')`), 'the cursor is in the host field')
+  check(await exists('.form-hint'), 'the form says why it is needed')
+  check((await count('.node-item')) === 7, 'nothing was added yet')
+  await shot('02b-address')
+  await type('form[data-form="node"] [name="host"]', '10.2.2.2')
+  await type('form[data-form="node"] [name="user"]', 'dev')
+  await click('form[data-form="node"] [data-submit="test"]')
+  await waitFor(`document.querySelectorAll('.node-item').length === 8`, 'the node to be saved')
+  check((await count('.candidates .candidate')) === 0, 'once it is a node, the server is no longer offered')
+
+  // ---- switch -----------------------------------------------------------------------------
+  await clickText('.tab', '切换')
+  await waitFor(`document.querySelectorAll('.tpl-card').length === 3`, 'the templates')
+  await clickText('.tpl-card', 'glm')
+  check(await exists('.tpl-card.is-selected'), 'the clicked template is the chosen one')
+  await clickText('.pick', 'erp-box')
+  await clickText('.pick', 'asset-box')
+  check((await count('.pick.is-checked')) === 2, 'two nodes are ticked')
+  // The template carries hooks and a status line; they are not applied unless asked for.
+  check(await exists('[data-act="toggle-apply-protected"]'), 'a template with hooks offers the choice to apply them')
+  await click('[data-act="toggle-verify"]')
+  check((await js(`document.querySelector('[data-act="toggle-verify"]').getAttribute('aria-checked')`)) === 'true', 'the check after switching can be turned on')
+  await sleep(300)
+  await shot('03-switch')
+
+  await click('[data-act="open-confirm"]')
+  await waitFor(`document.querySelectorAll('.modal .diff').length === 2`, 'the preview of both nodes')
+  check((await count('.diff-row.is-changed')) > 0, 'the preview marks what changes')
+  check(await js(`[...document.querySelectorAll('.diff-more')].some((el) => el.textContent.includes('hooks') && el.textContent.includes('不应用'))`), 'the preview says the template\'s hooks are not applied')
+  await sleep(300)
+  await shot('04-confirm')
+  await click('[data-act="start-switch"]')
+  // One node fails the provider check, so the job ends as a warning rather than a clean success.
+  await waitFor(`!!document.querySelector('.job:not(.is-running)')`, 'the switch to finish')
+  check((await count('.job-item.is-done')) === 2, 'both nodes report success')
+  check(await js(`[...document.querySelectorAll('.job-item')].some((el) => el.textContent.includes('已验证可用'))`), 'a node that passed the check says so')
+  check(await js(`[...document.querySelectorAll('.job-item')].some((el) => el.textContent.includes('未通过验证'))`), 'a node that failed the check says so')
+  check(await exists('.banner.is-warning'), 'the outcome is explained, with the failed check')
+  await click('[data-act="toggle-verify"]')
+  await sleep(500)
+  await shot('05-switched')
+
+  // ---- nodes ------------------------------------------------------------------------------
+  await clickText('.tab', '节点')
+  await waitFor(`document.querySelectorAll('.node-item').length === 8`, 'the node list')
+  await click('[data-act="new-node"]')
+  await type('form[data-form="node"] [name="name"]', 'new-box')
+  await type('form[data-form="node"] [name="host"]', '10.0.0.9')
+  await type('form[data-form="node"] [name="port"]', '2222')
+  await click('form[data-form="node"] [data-submit="test"]')
+  await waitFor(`document.querySelectorAll('.node-item').length === 9`, 'the new node to be saved')
+  check(await js(`[...document.querySelectorAll('.node-item')].some((el) => el.textContent.includes('new-box') && el.textContent.includes('10.0.0.9:2222'))`), 'the new node is listed with its address and port')
+  await sleep(400)
+  await shot('06-nodes')
+
+  // ---- nodes: edit, bulk add, delete -------------------------------------------------------
+  await clickText('.node-item', 'new-box')
+  await type('form[data-form="node"] [name="port"]', '2200')
+  await click('form[data-form="node"] [data-submit="save"]')
+  await waitFor(`[...document.querySelectorAll('.node-item')].some((el) => el.textContent.includes('10.0.0.9:2200'))`, 'the edited port to be saved')
+  check(!(await exists('form[data-form="node"]')), 'saving closes the form')
+
+  await click('[data-act="open-picker"][data-source="ssh"]')
+  await waitFor(`document.querySelectorAll('.pick[role="checkbox"]').length >= 2`, 'the SSH config hosts to be offered')
+  const offered = await count('.pick[role="checkbox"]')
+  await click('.pick[role="checkbox"]')
+  check((await count('.pick.is-checked')) === offered - 1, 'one host is unticked in the picker')
+  await click('[data-act="add-picked"]')
+  await waitFor(`document.querySelectorAll('.node-item').length === ${9 + offered - 1}`, 'the ticked hosts to become nodes')
+  check(!(await exists('[data-act="add-picked"]')), 'the picker closes after adding')
+
+  await clickText('.node-item', 'new-box')
+  await click('[data-act="ask-delete-node"]')
+  check(await exists('.modal [data-act="confirm-modal"]'), 'deleting a node asks first')
+  await click('[data-act="confirm-modal"]')
+  await waitFor(`![...document.querySelectorAll('.node-item')].some((el) => el.textContent.includes('new-box'))`, 'the node to be deleted')
+
+  // ---- switch: the chips pick nodes --------------------------------------------------------
+  await clickText('.tab', '切换')
+  await clickText('.chip', '不在')
+  check((await count('.pick.is-checked')) > 0, '"不在 … 上" ticks the nodes that are not on the chosen template')
+  await clickText('.chip', '清空')
+  check((await count('.pick.is-checked')) === 0, '"清空" unticks everything')
+
+  // ---- templates --------------------------------------------------------------------------
+  await clickText('.tab', '模板')
+  await waitFor(`document.querySelectorAll('.tpl-row').length === 3`, 'the template list')
+  await click('[data-act="new-template"]')
+  await type('form[data-form="template"] [name="name"]', 'fresh')
+  await type('form[data-form="template"] [name="baseUrl"]', 'https://fresh.example.com/v1')
+  await type('form[data-form="template"] [name="model"]', 'fresh-model')
+  await type('form[data-form="template"] [name="secret"]', 'sk-fresh')
+  await click('form[data-form="template"] [data-submit="save"]')
+  await waitFor(`[...document.querySelectorAll('.tpl-row')].some((el) => el.textContent.includes('fresh'))`, 'the new template to be listed')
+  check(await js(`[...document.querySelectorAll('.tpl-row')].find((el) => el.textContent.includes('fresh')).textContent.includes('已填密钥')`), 'the new template has its key')
+
+  await click('[data-act="toggle-import"]')
+  await type('form[data-form="import-template"] [name="name"]', 'from-node')
+  check(!(await exists('form[data-form="import-template"] [name="includeProtected"]') && await js(`document.querySelector('form[data-form="import-template"] [name="includeProtected"]').checked`)), 'importing leaves the machine\'s hooks and status line out by default')
+  await click('form[data-form="import-template"] button[type="submit"]')
+  await waitFor(`[...document.querySelectorAll('.tpl-row')].some((el) => el.textContent.includes('from-node'))`, 'the imported template to be listed')
+  check(await js(`[...document.querySelectorAll('.tpl-row')].find((el) => el.textContent.includes('from-node')).textContent.includes('未填密钥')`), 'an imported template has no key yet')
+  check(await js(`!JSON.stringify([...document.querySelectorAll('form[data-form="template"] textarea')].map((el) => el.value)).includes('hooks')`), 'the imported template carries no hooks')
+
+  await clickText('.tpl-row', 'fresh')
+  await click('[data-act="ask-delete-template"]')
+  await click('[data-act="confirm-modal"]')
+  await waitFor(`![...document.querySelectorAll('.tpl-row')].some((el) => el.textContent.includes('fresh'))`, 'the template to be deleted')
+
+  await clickText('.tpl-row', 'kimi')
+  await type('form[data-form="template"] [name="baseUrl"]', 'https://new.example.com/api')
+  check(await js(`document.querySelector('form[data-form="template"] [name="json"]').value.includes('https://new.example.com/api')`), 'typing the Base URL writes it into the JSON')
+  await type('form[data-form="template"] [name="json"]', '{ not json')
+  check(await exists('.field-error'), 'broken JSON is reported')
+  await type('form[data-form="template"] [name="json"]', '{"env":{"ANTHROPIC_BASE_URL":"https://new.example.com/api","ANTHROPIC_API_KEY":"{{SECRET}}"},"model":"k2"}')
+  await type('form[data-form="template"] [name="secret"]', 'sk-typed-in-the-form')
+  await sleep(200)
+  await shot('07-template')
+  await click('form[data-form="template"] [data-submit="save"]')
+  await waitFor(`[...document.querySelectorAll('.tpl-row')].some((el) => el.textContent.includes('k2'))`, 'the saved template to show its new model')
+
+  // ---- backups ----------------------------------------------------------------------------
+  await clickText('.tab', '备份')
+  await type('[data-change="backups-node"]', 'erp-box')
+  await click('[data-act="load-backups"]')
+  await waitFor(`document.querySelectorAll('.bak-row').length >= 1`, 'the backups of the switched node')
+  await click('.bak-row')
+  check(await exists('.bak-row.is-selected'), 'a backup can be selected')
+  await click('[data-act="restore-backup"]')
+  check(await exists('.modal [data-act="confirm-modal"]'), 'restoring asks first')
+  await sleep(300)
+  await shot('08-backups')
+  await click('[data-act="confirm-modal"]')
+  await waitFor(`!!document.querySelector('.toast')`, 'the restore to be confirmed')
+
+  // ---- settings ---------------------------------------------------------------------------
+  await clickText('.tab', '设置')
+  // The restore's own reload of the backup list may still be in flight.
+  await waitFor(`!document.querySelector('[data-act="check-legacy"]').disabled`, 'the settings tab to be idle')
+  await click('[data-act="check-legacy"]')
+  await waitFor(`!!document.querySelector('[data-act="import-legacy"]')`, 'the standalone app to be found')
+  const keep = await js(`document.querySelector('[data-act="toggle-option-preserve"]').getAttribute('aria-checked')`)
+  await click('[data-act="toggle-option-preserve"]')
+  await sleep(600)
+  const flipped = await js(`document.querySelector('[data-act="toggle-option-preserve"]').getAttribute('aria-checked')`)
+  check(flipped !== keep, `the default "keep other settings" option toggles (${keep} -> ${flipped}; banner: ${JSON.stringify(await js(`document.querySelector('.banner')?.innerText ?? ''`))})`)
+  await click('[data-act="toggle-option-preserve"]')
+  await type('[data-range="concurrency"]', '4')
+  check((await js(`document.querySelector('[data-range="concurrency"]').parentElement.querySelector('output').textContent`)) === '4', 'a slider shows the value it is given')
+  await click('[data-act="import-legacy"]')
+  await waitFor(`!document.querySelector('[data-act="import-legacy"]')`, 'the import to finish')
+  await sleep(300)
+  await shot('09-settings')
+
+  // ---- light, and a narrow sidebar --------------------------------------------------------
+  await js(`document.documentElement.classList.add('light')`)
+  await clickText('.tab', '总览')
+  await sleep(500)
+  await shot('10-light')
+  await js(`document.documentElement.classList.remove('light')`)
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 760, deviceScaleFactor: 2, mobile: false })
+  await sleep(400)
+  await shot('11-narrow')
+
+  // The open tab is remembered when the panel is opened again.
+  await clickText('.tab', '节点')
+  await send('Page.reload')
+  await waitFor(`document.querySelector('.tab.is-active')?.textContent.trim() === '节点'`, 'the tab to be remembered after a reload')
+
+  check(problems.length === 0, `no errors in the page${problems.length ? `: ${problems.slice(0, 3).join(' | ')}` : ''}`)
+} catch (error) {
+  check(false, `the run stopped: ${error instanceof Error ? error.message : String(error)}`)
+  for (const problem of problems.slice(0, 5)) console.log(`  page error: ${problem}`)
+  try {
+    await shot('99-failure')
+  } catch {
+    // The browser may be gone.
+  }
+} finally {
+  ws.close()
+  browser.child.kill()
+  await preview.close()
+  await sleep(300)
+  await rm(browser.profile, { recursive: true, force: true }).catch(() => {})
+}
+
+console.log(failures.length === 0 ? '\nall checks passed' : `\n${failures.length} check(s) failed`)
+process.exit(failures.length === 0 ? 0 : 1)

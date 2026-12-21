@@ -1,0 +1,10 @@
+// Type-checking only (`npm run typecheck`); Orca transpiles the plugin itself and runs it from
+// this source. .orca/types comes from `orca plugin types .`, node_modules/@types from `npm install`.
+{
+  "extends": "./.orca/types/tsconfig.json",
+  "compilerOptions": {
+    "typeRoots": ["./.orca/types", "./node_modules/@types"],
+    "types": ["orca", "orca-host", "orca-frame", "orca-worker", "orca-services", "orca-testing", "node"]
+  },
+  "include": ["src"]
+}

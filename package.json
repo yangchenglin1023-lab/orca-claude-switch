@@ -1,0 +1,19 @@
+{
+  "name": "orca-claude-switch",
+  "private": true,
+  "description": "Development tooling only (type-checking). Orca runs the plugin straight from its source and installs nothing from here.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test": "orca plugin test .",
+    "ui": "node tools/ui-check.mjs",
+    "preview": "node tools/preview.mjs",
+    "validate": "orca plugin validate .",
+    "check": "orca plugin check ."
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}
