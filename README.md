@@ -1,6 +1,6 @@
-# Claude 远程配置切换 · Orca 插件
+# Model Config Switch for Claude Code
 
-在 Orca 右侧边栏里，批量切换**本机**和**多台 SSH 服务器**上 Claude Code 的模型配置（`~/.claude/settings.json` 与 `~/.claude.json` 里的 Base URL、模型、API Key）：模板管理、并行切换、变更预览、自动备份、一键回滚。
+在 Orca 里叫“模型配置切换”。在 Orca 右侧边栏里，批量切换**本机**和**多台 SSH 服务器**上 Claude Code 的模型配置（`~/.claude/settings.json` 与 `~/.claude.json` 里的 Base URL、模型、API Key）：模板管理、并行切换、变更预览、自动备份、一键回滚。
 
 这是独立版 ClaudeRemoteSwitch（一个 Windows 桌面程序）的 Orca 插件实现，两者互不影响；插件的配置和密钥由插件自己保管，可以从独立版一键导入。
 
@@ -17,7 +17,7 @@ Switch the Claude Code model configuration (`~/.claude/settings.json` and `~/.cl
 
 **Requirements**: Orca 1.4.291 or newer, on Windows (the only platform it has been tested on); passwordless SSH to the servers (`~/.ssh/config`, default keys or an agent); `python3` or `python` on each server.
 
-**Install**: `orca plugin install <owner>/<repo>`, and approve the access it lists. To try a local folder: `orca plugin dev load <dir>`.
+**Install**: `orca plugin install <owner>/<repo>`, and approve the access it lists. To try a local folder: `orca plugin dev load <dir>`. In Orca the plugin is called "Model Config Switch for Claude Code" and its panel "模型配置切换".
 
 **Use**: open the panel from the status bar ("Claude 切换") or with `orca plugin open <plugin-key>`. Add nodes (or import them from the standalone app) under 节点 / 设置, create a template under 模板, then switch under 切换.
 
@@ -36,7 +36,7 @@ The interface is in Chinese; the rest of this README is the Chinese documentatio
 
    也可以在 Orca 的 设置 → 插件 → Development folders… 里添加本目录。
 
-2. **打开面板**：点底部状态栏的 “Claude 切换”，或运行命令 `orca plugin open local.claude-switch`。
+2. **打开面板**：点底部状态栏的 “Claude 切换”，或运行命令 `orca plugin open local.claude-switch`（发布版是 `<所有者>.claude-switch`）。
 
 3. **导入现有配置**：设置 → 从 ClaudeRemoteSwitch 导入 → 检查现有配置 → 导入（可勾选“同时迁移 API Key”）。
 
@@ -155,7 +155,9 @@ assets/icon.png           插件图标
 ## 发布
 
 1. 把本目录推到 GitHub 仓库（所有者就是发布者，例如 `yangchenglin1023-lab/orca-claude-switch`）。
-2. 提交后打标签，版本号与清单里的一致，例如：`git tag v0.3.1 && git push origin v0.3.1`。已被收录的版本不能改，更新就发一个新标签。
+2. 提交后打标签，版本号与清单里的一致，例如：`git tag v0.3.2 && git push origin v0.3.2`。已被收录的版本不能改，更新就发一个新标签。
+
+名称要注意：以 “Orca” 开头或 id 以 `orca-` 开头会被直接拒绝（那是官方插件专用的）；名字里带别家产品名时，用 “某工具 for 某产品” 的写法（如 “Session Status for Claude Code”）可以自动通过，其他写法可能要等人工审核。收录状态可以在 https://orca.dev/plugins/<owner>/<repo> 查看，原因写在目录仓库的 `status.json` 里。
 3. 给仓库加主题：`gh repo edit <owner>/<repo> --add-topic orca-plugin`。
 
 之后插件会出现在 Orca 的社区目录里（自动检查，不是人工审核）。版本一旦收录就不能改，移动标签会被拒。只加仓库、不加主题的话，别人可以用 `orca plugin install <owner>/<repo>` 安装，不会上目录。
@@ -173,6 +175,10 @@ assets/icon.png           插件图标
 - 面板切到别的侧栏页签时会保持运行（`whenHidden: keep`），但 Orca 仍可能回收长时间隐藏的页面；未保存的表单内容会丢。
 
 ## 更新记录
+
+### 0.3.2
+
+- 插件在目录里的名称改为 “Model Config Switch for Claude Code”，面板页签改为“模型配置切换”。Orca 的目录对带产品名的插件名要人工审核，改成“某工具 for 某产品”的写法才能自动通过；功能没有变化。
 
 ### 0.3.1
 

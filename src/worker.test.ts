@@ -385,7 +385,7 @@ test('the commands open the panel and refresh every node', async () => {
   const h = harness()
   const worker = await mount(h.deps)
   await worker.request('cs.node.save', { node: NODE })
-  assert.equal(await worker.command('claude-switch.show'), '已在右侧边栏打开 Claude 远程配置切换')
+  assert.equal(await worker.command('claude-switch.show'), '已在右侧边栏打开模型配置切换')
   assert.deepEqual(
     h.cliCalls.filter((args) => args[0] === 'plugin'),
     [

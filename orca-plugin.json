@@ -2,8 +2,8 @@
   "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
   "id": "claude-switch",
-  "name": "Claude 远程配置切换",
-  "version": "0.3.1",
+  "name": "Model Config Switch for Claude Code",
+  "version": "0.3.2",
   "description": "Switch Claude Code's model configuration (Base URL, model, API key) on this computer and many SSH servers from Orca's sidebar: templates, parallel switching, a preview of what changes, automatic backup and rollback. 在 Orca 侧边栏里批量切换本机与多台 SSH 服务器上 Claude Code 的模型配置（Base URL、模型、API Key）：模板管理、并行切换、变更预览、自动备份与一键回滚。",
   "author": {
     "name": "yangchenglin1023-lab",
@@ -22,7 +22,7 @@
     "panels": [
       {
         "id": "claude-switch",
-        "title": "Claude 远程配置切换",
+        "title": "模型配置切换",
         "icon": "zap",
         "entry": "src/panel/index.html",
         "whenHidden": "keep"

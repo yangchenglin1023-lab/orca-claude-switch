@@ -125,7 +125,7 @@ export function createActivate(deps: WorkerDeps): (orca: OrcaWorkerApi) => void 
       if (!orca.host.has('statusBar.update')) return
       void orca.host.call('statusBar.update', { id: STATUS_ID, text, tone, tooltip }).catch(() => undefined)
     }
-    const idleBar = (): void => setBar(IDLE_TEXT, 'neutral', 'Claude 远程配置切换：点击打开面板')
+    const idleBar = (): void => setBar(IDLE_TEXT, 'neutral', '模型配置切换：点击打开面板')
 
     const notify = (title: string, body: string): void => {
       if (!orca.host.has('notifications.show')) return
@@ -673,7 +673,7 @@ export function createActivate(deps: WorkerDeps): (orca: OrcaWorkerApi) => void 
       const listed = await deps.cli(['plugin', 'list', '--json'])
       const key = (listed.ok && findPluginKey(listed.stdout, id)) || `local.${id}`
       const opened = await deps.cli(['plugin', 'open', key])
-      return opened.ok ? '已在右侧边栏打开 Claude 远程配置切换' : `无法打开面板：${opened.error ?? '未知错误'}`
+      return opened.ok ? '已在右侧边栏打开模型配置切换' : `无法打开面板：${opened.error ?? '未知错误'}`
     }
 
     orca.commands.register('claude-switch.show', openPanel)
