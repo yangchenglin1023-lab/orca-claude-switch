@@ -206,7 +206,7 @@ try {
 
   // ---- switch -----------------------------------------------------------------------------
   await clickText('.tab', '切换')
-  await waitFor(`document.querySelectorAll('.tpl-card').length === 3`, 'the templates')
+  await waitFor(`document.querySelectorAll('.tpl-card').length === 4`, 'the templates')
   await clickText('.tpl-card', 'glm')
   check(await exists('.tpl-card.is-selected'), 'the clicked template is the chosen one')
   await clickText('.pick', 'erp-box')
@@ -233,6 +233,27 @@ try {
   check(await js(`[...document.querySelectorAll('.job-item')].some((el) => el.textContent.includes('未通过验证'))`), 'a node that failed the check says so')
   check(await exists('.banner.is-warning'), 'the outcome is explained, with the failed check')
   await click('[data-act="toggle-verify"]')
+  // The switched nodes are read again before the header dates them.
+  await waitFor(`document.querySelector('.brand-sub')?.textContent.includes('刚刚')`, 'the header to say the readings are fresh after the switch')
+
+  // Two templates that differ only by their key: the node is shown on the one it was switched to.
+  await clickText('.tpl-card', 'glm-spare')
+  await clickText('.chip', '清空')
+  await clickText('.pick', 'after-sales-box')
+  await click('[data-act="open-confirm"]')
+  await waitFor(`!!document.querySelector('.modal [data-act="start-switch"]:not([disabled])')`, 'the preview of the node')
+  await click('[data-act="start-switch"]')
+  await waitFor(`document.querySelector('.banner-title')?.textContent.includes('glm-spare')`, 'the switch to the look-alike template to finish')
+  await waitFor(
+    `[...document.querySelectorAll('.pick')].find((el) => el.textContent.includes('after-sales-box'))?.textContent.includes('glm-spare')`,
+    'the node to be shown on the template it was switched to'
+  )
+  check(
+    await js(`[...document.querySelectorAll('.chip')].some((el) => el.textContent.replaceAll(' ', '') === '在glm-spare上（1）')`),
+    '"在 glm-spare 上" counts the node that was just switched to it'
+  )
+  await shot('05b-look-alike')
+  await clickText('.tpl-card', 'glm')
   await sleep(500)
   await shot('05-switched')
 
@@ -280,7 +301,7 @@ try {
 
   // ---- templates --------------------------------------------------------------------------
   await clickText('.tab', '模板')
-  await waitFor(`document.querySelectorAll('.tpl-row').length === 3`, 'the template list')
+  await waitFor(`document.querySelectorAll('.tpl-row').length === 4`, 'the template list')
   await click('[data-act="new-template"]')
   await type('form[data-form="template"] [name="name"]', 'fresh')
   await type('form[data-form="template"] [name="baseUrl"]', 'https://fresh.example.com/v1')

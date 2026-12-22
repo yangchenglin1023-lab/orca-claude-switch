@@ -241,3 +241,8 @@ root.addEventListener('keydown', (event) => {
 
 render()
 void store.init()
+
+// "刚刚" becomes "5 分钟前" on its own, without waiting for something else to change.
+setInterval(() => {
+  if (!document.hidden) render()
+}, 30_000)

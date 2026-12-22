@@ -1,7 +1,8 @@
 // The work that touches nodes: reading their current config, and switching them to a profile.
 // A switch is a job that keeps running in the worker while the panel follows its progress.
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
+  effectiveModel,
   localNode,
   PROTECTED_TOP_LEVEL_KEYS,
   validateProfile,
@@ -19,6 +20,8 @@ export type JobsDeps = {
   run: RunNode
   loadConfig: () => Promise<Config>
   secret: (profile: string) => Promise<string>
+  /** The digest of each profile's key, to tell templates that differ only by their key apart. */
+  keyHashes?: () => Promise<Record<string, string>>
   /** Sends the job to every open panel. */
   post: (job: Job) => void
   /** Called as each node's status is read, so a panel can show them as they arrive. */
@@ -67,12 +70,18 @@ export function buildVerifyPayload(profile: Profile, secret: string): VerifyPayl
     base_url: text(env.ANTHROPIC_BASE_URL),
     credential_key: profile.credentialKey,
     credential: secret.trim(),
-    model: text(profile.settings.model) || text(env.ANTHROPIC_MODEL)
+    model: effectiveModel(env, profile.settings.model)
   }
 }
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** The digest of a profile's key, as a node reports the digest of the key it uses. */
+export function credentialDigest(secret: string): string {
+  const value = secret.trim()
+  return value ? createHash('sha256').update(value).digest('hex') : ''
 }
 
 /** The named nodes (the local one included), once each, in the order given; none is an error. */
@@ -266,12 +275,13 @@ export function createJobs(deps: JobsDeps): {
     const config = await deps.loadConfig()
     const nodes = names && names.length > 0 ? pickNodes(config, names) : allNodes(config)
     const timeoutMs = config.options.timeoutSeconds * 1000
+    const keyHashes = (await deps.keyHashes?.().catch(() => ({}))) ?? {}
     return pool(nodes, config.options.concurrency, async (node) => {
       const started = now()
       let status: NodeStatus
       try {
         const raw = (await deps.run(node, { action: 'show', root: node.remoteHome.trim() }, { timeoutMs })) as RawShow
-        status = toStatus(node.name, raw, config.profiles, started, now() - started)
+        status = toStatus(node.name, raw, config.profiles, keyHashes, started, now() - started)
       } catch (error) {
         status = errorStatus(node.name, error, started, now() - started)
       }

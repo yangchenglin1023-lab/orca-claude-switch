@@ -18,6 +18,7 @@ const RAW_SHOW: RawShow = {
   model: 'k',
   credential: 'API Key（已隐藏）',
   credential_type: 'ANTHROPIC_API_KEY',
+  credential_hash: '',
   context: '',
   effort_level: '',
   hooks_present: false,

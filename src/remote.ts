@@ -41,6 +41,8 @@ export type RawShow = {
   model: string
   credential: string
   credential_type: string
+  /** SHA-256 of the credential, as the script computes it; empty when there is none. */
+  credential_hash: string
   context: string
   effort_level: string
   hooks_present: boolean

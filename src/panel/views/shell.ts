@@ -9,17 +9,28 @@ import { badge, empty, ref, skeletonRows } from './parts.ts'
 
 const TONE_ICON = { neutral: 'info', accent: 'info', success: 'check', warning: 'alert', danger: 'alert' } as const
 
+/** A reading younger than this is "just now". */
+const FRESH_MS = 90_000
+
+/**
+ * How old the shown readings are. A switch re-reads only the nodes it switched, so the oldest
+ * reading dates the list and the newer ones are named.
+ */
+function freshness(S: State): string {
+  const count = allNodes(S.view).length
+  const nodes = `${count} 台节点`
+  if (S.refreshing) return `${nodes} · 正在检测…`
+  const times = Object.values(S.statuses).map((status) => status.checkedAt)
+  if (times.length === 0) return `${nodes} · 尚未检测`
+  const now = Date.now()
+  const oldest = Math.min(...times)
+  const fresh = times.filter((at) => now - at < FRESH_MS).length
+  const base = now - oldest < FRESH_MS ? '刚刚检测' : `上次检测 ${timeAgo(oldest)}`
+  return fresh > 0 && fresh < times.length ? `${nodes} · ${base}，其中 ${fresh} 台刚刚复核` : `${nodes} · ${base}`
+}
+
 function brand(S: State): Markup {
-  const nodes = allNodes(S.view)
-  const sub = S.error
-    ? '无法连接插件'
-    : !S.view
-      ? '正在加载…'
-      : S.refreshing
-        ? `${nodes.length} 台节点 · 正在检测…`
-        : S.lastRefresh
-          ? `${nodes.length} 台节点 · 上次检测 ${timeAgo(S.lastRefresh)}`
-          : `${nodes.length} 台节点 · 尚未检测`
+  const sub = S.error ? '无法连接插件' : !S.view ? '正在加载…' : freshness(S)
   return html`
     <div class="brand-mark">${icon('zap')}</div>
     <div class="brand-text">

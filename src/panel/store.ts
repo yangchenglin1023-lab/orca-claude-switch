@@ -265,7 +265,7 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
           : {
               tone: 'success',
               title: `已切换到 ${job.profile}`,
-              text: `${progress.total} 台全部成功。Claude Code 通常会自行重新读取配置；若仍在用旧配置，请重载窗口或重启 Claude Code。`
+              text: `${progress.total} 台全部成功，列表里已是这些节点现在的配置。Claude Code 通常会自行重新读取配置；若仍在用旧配置，请重载窗口或重启 Claude Code。`
             }
     void refresh(job.items.map((item) => item.name))
     void loadHistory()

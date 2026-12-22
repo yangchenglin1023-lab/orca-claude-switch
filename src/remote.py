@@ -1,6 +1,7 @@
 import copy
 import datetime
 import getpass
+import hashlib
 import json
 import os
 import shutil
@@ -144,6 +145,13 @@ def verify(data):
     except Exception as error:
         return {"ok": False, "status": 0, "detail": str(error)[:200]}
 
+def credential_digest(value):
+    # A one-way digest of the credential, so the plugin can tell two templates that differ
+    # only by their key apart. The key itself never leaves the node in the answer.
+    if not isinstance(value, str) or not value:
+        return ""
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
 def main():
     data = json.load(sys.stdin)
     root = Path(data.get("root") or str(Path.home())).expanduser()
@@ -164,6 +172,8 @@ def main():
             credential = "API Key（已隐藏）"
         elif env.get("ANTHROPIC_AUTH_TOKEN"):
             credential = "Auth Token（已隐藏）"
+        # Only for telling templates apart; not something a key can be recovered from.
+        credential_hash = credential_digest(api_key if api_key else env.get("ANTHROPIC_AUTH_TOKEN", ""))
         claude_json = load_json(claude_json_path)
         responses = claude_json.get("customApiKeyResponses", {})
         if not isinstance(responses, dict):
@@ -183,9 +193,11 @@ def main():
             "hostname": socket.gethostname(),
             "user": getpass.getuser(),
             "base_url": env.get("ANTHROPIC_BASE_URL", ""),
-            "model": settings.get("model") or env.get("ANTHROPIC_MODEL", ""),
+            # The model in effect: Claude Code lets ANTHROPIC_MODEL win over the "model" key.
+            "model": env.get("ANTHROPIC_MODEL") or settings.get("model") or "",
             "credential": credential,
             "credential_type": "ANTHROPIC_API_KEY" if api_key else ("ANTHROPIC_AUTH_TOKEN" if env.get("ANTHROPIC_AUTH_TOKEN") else ""),
+            "credential_hash": credential_hash,
             "context": env.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS", ""),
             "effort_level": settings.get("effortLevel", ""),
             "hooks_present": bool(settings.get("hooks")),

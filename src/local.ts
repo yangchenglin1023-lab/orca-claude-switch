@@ -1,5 +1,6 @@
 // The local node: the four actions of src/remote.py done on this computer in Node, so the
 // plugin needs no Python here. Same file names, same backups, same merge rules, same answers.
+import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { copyFile, chmod, mkdir, open, readdir, readFile, rename, stat, unlink } from 'node:fs/promises'
 import { homedir, hostname, userInfo } from 'node:os'
@@ -228,9 +229,12 @@ export async function localShow(root?: string): Promise<RawShow> {
     hostname: hostname(),
     user: userInfo().username,
     base_url: scalar(env.ANTHROPIC_BASE_URL),
-    model: scalar(settings.model) || scalar(env.ANTHROPIC_MODEL),
+    // The model in effect: Claude Code lets ANTHROPIC_MODEL win over the "model" key.
+    model: scalar(env.ANTHROPIC_MODEL) || scalar(settings.model),
     credential,
     credential_type: apiKey ? 'ANTHROPIC_API_KEY' : authToken ? 'ANTHROPIC_AUTH_TOKEN' : '',
+    // Only for telling templates that differ by nothing but their key apart.
+    credential_hash: apiKey || authToken ? createHash('sha256').update(apiKey || authToken).digest('hex') : '',
     context: scalar(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS),
     effort_level: scalar(settings.effortLevel),
     hooks_present: Boolean(settings.hooks),

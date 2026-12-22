@@ -11,6 +11,7 @@ Switch the Claude Code model configuration (`~/.claude/settings.json` and `~/.cl
 - **Templates**: name, Base URL, model, credential type, API key (kept in Orca's encrypted secret store) and the full settings JSON.
 - **Switch**: tick the nodes, preview what changes on each, run in parallel, cancel any time. Every write is backed up first and can be rolled back.
 - **Safe by default**: a node's own `hooks`, `statusLine` and `modelSettings` are never replaced unless you ask for it. API keys never appear in logs, in the UI or on a command line.
+- **Shows what each node is on now**: after a switch the list is read again, and templates that differ only by their key (two accounts at one provider) are told apart by a digest of the key on the node. The key itself never leaves the node.
 - **Optional check**: after a switch, ask each provider with one tiny request whether the key and the model are accepted.
 - **Linked to Orca**: servers that have projects in Orca but are not nodes yet are offered as candidates.
 
@@ -51,6 +52,13 @@ The interface is in Chinese; the rest of this README is the Chinese documentatio
 | 模板 | 新建、编辑、另存、删除模板；常用字段与完整 settings JSON 双向同步；从节点导入；导出不含密钥的 JSON |
 | 备份 | 列出某台节点的时间戳备份，选一份恢复（恢复前会再备份一次当前文件） |
 | 设置 | 默认是否保留其他设置、并行数、单节点超时；从独立版导入 |
+
+### 列表里显示的是什么
+
+- 切换完成后，被切换的节点会自动重新读取，列表里就是它们现在的配置；顶部的“上次检测”也会跟着更新。
+- 节点名旁的标签是它正在使用的模板：Base URL、模型和密钥都对得上才算“在这个模板上”。只差模型或只差密钥时，标签会写明“（模型不同）”或“（密钥不同）”。
+- 两个模板只有密钥不同时（同一个供应商的两个账号），节点会返回密钥的摘要（单向哈希，无法还原），插件用它区分；密钥本身不离开节点，摘要也不会传到界面。
+- 显示的模型是实际生效的那个：配置里同时有 `ANTHROPIC_MODEL` 和 `model` 时，Claude Code 以前者为准。
 
 ### 切换页的三个选项
 
@@ -110,7 +118,7 @@ The interface is in Chinese; the rest of this README is the Chinese documentatio
 
 ```sh
 orca plugin validate .        # 校验清单
-orca plugin test .            # 80 个测试：Node 与 Python 两套实现逐项对照、SSH 传输、任务、导入、worker、面板状态与格式化
+orca plugin test .            # 83 个测试：Node 与 Python 两套实现逐项对照、SSH 传输、任务、导入、worker、面板状态与格式化
 npm run ui                    # 在无头 Edge 里点一遍所有页签并截图（.orca/shots/ui-*.png），用 tools/preview.mjs 的替身数据
 npm run preview               # 浏览器里打开面板（替身数据），不依赖 Orca
 orca plugin dev load .        # 加载为开发插件；之后保存文件即热重载
@@ -147,7 +155,7 @@ assets/icon.png           插件图标
 ## 发布
 
 1. 把本目录推到 GitHub 仓库（所有者就是发布者，例如 `yangchenglin1023-lab/orca-claude-switch`）。
-2. 提交后打标签：`git tag v0.3.0 && git push origin v0.3.0`。
+2. 提交后打标签，版本号与清单里的一致，例如：`git tag v0.3.1 && git push origin v0.3.1`。已被收录的版本不能改，更新就发一个新标签。
 3. 给仓库加主题：`gh repo edit <owner>/<repo> --add-topic orca-plugin`。
 
 之后插件会出现在 Orca 的社区目录里（自动检查，不是人工审核）。版本一旦收录就不能改，移动标签会被拒。只加仓库、不加主题的话，别人可以用 `orca plugin install <owner>/<repo>` 安装，不会上目录。
@@ -163,6 +171,18 @@ assets/icon.png           插件图标
 - 面板关闭后，正在进行的切换由 worker 继续；面板每 2 秒向 worker 询问一次进度。如果 Orca 在此期间重启了 worker，任务会中断（已切换的节点不回滚，可从备份恢复）。
 - 没有对 `settings.json` 加文件锁：插件写入的同时，节点上运行的 Claude Code 若也在改设置，可能互相覆盖（两边都会留备份）。
 - 面板切到别的侧栏页签时会保持运行（`whenHidden: keep`），但 Orca 仍可能回收长时间隐藏的页面；未保存的表单内容会丢。
+
+## 更新记录
+
+### 0.3.1
+
+- 切换后，只有密钥不同的模板（例如同一供应商的两个账号）也能正确显示节点在哪个模板上；“在 X 上”的计数同样准确。
+- 显示的模型改为实际生效的那个（`ANTHROPIC_MODEL` 优先于 `model`），不再把它们误标成“模型不同”。
+- 顶部的检测时间如实反映切换后的重新读取，并每 30 秒更新一次“刚刚 / N 分钟前”。
+
+### 0.3.0
+
+- 首个发布版本。
 
 ## 借鉴与取舍
 

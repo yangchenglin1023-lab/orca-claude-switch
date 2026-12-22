@@ -27,6 +27,7 @@ export function toStatus(
   name: string,
   raw: RawShow,
   profiles: Record<string, Profile>,
+  keyHashes: Readonly<Record<string, string>>,
   checkedAt: number,
   durationMs: number
 ): NodeStatus {
@@ -52,8 +53,13 @@ export function toStatus(
     apiKeyRejected: raw.api_key_rejected,
     claudeJsonSize: raw.claude_json_size,
     ...(() => {
-      const match = matchProfile({ baseUrl: raw.base_url, model: raw.model }, profiles)
-      return { matchedProfile: match?.name ?? null, matchedModel: match?.sameModel ?? false }
+      const match = matchProfile({ baseUrl: raw.base_url, model: raw.model, credentialHash: raw.credential_hash }, profiles, keyHashes)
+      return {
+        matchedProfile: match?.name ?? null,
+        matchedModel: match?.sameModel ?? false,
+        // The digest itself stays here: the panel only learns whether the key is the same.
+        ...(match?.sameKey === undefined ? {} : { matchedKey: match.sameKey })
+      }
     })()
   }
 }

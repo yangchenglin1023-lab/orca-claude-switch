@@ -1,6 +1,7 @@
 // The plugin's data model, shared by the panel (src/panel.tsx, src/panel/*) and the worker
 // (src/worker.ts). Plain JSON only: everything here travels through plugin.request.
-// No import from `orca` here: the worker may only import it as a type, so this file keeps its own.
+// No import at all here: the worker may import `orca` only as a type, and the panel loads this
+// file in a frame that has no Node, so it keeps its own types and stays free of builtins.
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 
 export const LOCAL_NODE_NAME = '本机'
@@ -84,6 +85,11 @@ export type NodeStatus = {
   matchedProfile?: string | null
   /** Whether that profile's model is also the one the node runs; false when only the provider is the same. */
   matchedModel?: boolean
+  /**
+   * Whether that profile's key is the one the node uses. Two templates can differ by nothing
+   * but their key (two accounts at one provider); left out when it cannot be told.
+   */
+  matchedKey?: boolean
 }
 
 export type BackupItem = {
@@ -238,26 +244,49 @@ export function redactSettings(
   return { settings: result, secret }
 }
 
+export type ProfileMatch = { name: string; sameModel: boolean; sameKey?: boolean }
+
+/**
+ * The model a configuration puts in effect. Claude Code lets `ANTHROPIC_MODEL` in env win over
+ * the `model` key, so a node with `"model": "haiku"` and `ANTHROPIC_MODEL` set runs the latter;
+ * showing the `model` key there would name a model that is not in use.
+ */
+export function effectiveModel(env: unknown, model: unknown): string {
+  return (isPlainObject(env) ? text(env.ANTHROPIC_MODEL) : '') || text(model)
+}
+
 /**
  * The profile a node already uses: the one with the same Base URL (a trailing slash does not
- * matter). When several share it, the one whose model is also the node's wins; otherwise the
- * first, with `sameModel: false` to say that only the provider is the same.
+ * matter). When several share it, the ones whose key is also the node's come first (two
+ * templates can differ by nothing but their key), then the one whose model is also the node's;
+ * otherwise the first, with `sameModel: false` to say that only the provider is the same.
+ *
+ * `keyHashes` maps a profile name to the digest of its key, as the node reports its own.
  */
 export function matchProfile(
-  status: Pick<NodeStatus, 'baseUrl' | 'model'>,
-  profiles: Record<string, Profile>
-): { name: string; sameModel: boolean } | null {
+  status: Pick<NodeStatus, 'baseUrl' | 'model'> & { credentialHash?: string },
+  profiles: Record<string, Profile>,
+  keyHashes: Readonly<Record<string, string>> = {}
+): ProfileMatch | null {
   const baseUrl = text(status.baseUrl).replace(/\/+$/, '')
   const model = text(status.model)
   if (!baseUrl) return null
-  let first: string | null = null
-  for (const [name, profile] of Object.entries(profiles)) {
+  const sameUrl = Object.entries(profiles).filter(([, profile]) => {
     const env = isPlainObject(profile.settings.env) ? profile.settings.env : {}
-    const profileUrl = text(env.ANTHROPIC_BASE_URL).replace(/\/+$/, '')
-    if (profileUrl !== baseUrl) continue
-    const profileModel = text(profile.settings.model) || text(env.ANTHROPIC_MODEL)
-    if (profileModel === model) return { name, sameModel: true }
-    if (first === null) first = name
+    return text(env.ANTHROPIC_BASE_URL).replace(/\/+$/, '') === baseUrl
+  })
+  if (sameUrl.length === 0) return null
+  // Known keys make the choice exact; without them only the provider and the model can be compared.
+  const hash = text(status.credentialHash)
+  const comparable = hash !== '' && sameUrl.some(([name]) => keyHashes[name] !== undefined)
+  const sameKey = comparable ? sameUrl.filter(([name]) => keyHashes[name] === hash) : []
+  const candidates = sameKey.length > 0 ? sameKey : sameUrl
+  const flag = comparable ? { sameKey: sameKey.length > 0 } : {}
+  for (const [name, profile] of candidates) {
+    const env = isPlainObject(profile.settings.env) ? profile.settings.env : {}
+    const profileModel = effectiveModel(env, profile.settings.model)
+    if (profileModel === model) return { name, sameModel: true, ...flag }
   }
-  return first === null ? null : { name: first, sameModel: false }
+  return { name: candidates[0]![0], sameModel: false, ...flag }
 }
+

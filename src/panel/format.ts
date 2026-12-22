@@ -1,5 +1,6 @@
 // What the panel says about nodes, jobs and time. Pure functions: no DOM, no Orca.
 import type { Candidate } from '../candidates.ts'
+import { effectiveModel } from '../model.ts'
 import { LOCAL_NODE_NAME, type Job, type JobItem, type Node, type NodeStatus, type ProfileView } from '../model.ts'
 import type { HistoryEntry } from '../protocol.ts'
 
@@ -44,9 +45,10 @@ export const STATUS_TEXT: Record<StatusKind, string> = {
 export function templateLine(status: NodeStatus | undefined): { text: string; tone: Tone; exact: boolean } | null {
   if (!status || !status.ok || !status.exists) return null
   if (!status.matchedProfile) return { text: '自定义配置', tone: 'neutral', exact: false }
-  return status.matchedModel === false
-    ? { text: status.matchedProfile, tone: 'accent', exact: false }
-    : { text: status.matchedProfile, tone: 'success', exact: true }
+  if (status.matchedModel === false) return { text: `${status.matchedProfile}（模型不同）`, tone: 'accent', exact: false }
+  // Same provider and model, but not the key this template holds (another account, say).
+  if (status.matchedKey === false) return { text: `${status.matchedProfile}（密钥不同）`, tone: 'accent', exact: false }
+  return { text: status.matchedProfile, tone: 'success', exact: true }
 }
 
 /** One line under a node's name. */
@@ -67,9 +69,7 @@ export function hostOf(url: string | undefined): string {
 }
 
 export function profileModel(profile: ProfileView): string {
-  const env = (profile.settings.env ?? {}) as Record<string, unknown>
-  const model = profile.settings.model ?? env.ANTHROPIC_MODEL
-  return typeof model === 'string' ? model : ''
+  return effectiveModel(profile.settings.env, profile.settings.model)
 }
 
 export function firstLine(text: string): string {

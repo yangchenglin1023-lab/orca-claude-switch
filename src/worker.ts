@@ -28,7 +28,7 @@ import {
   type EnvironmentFact,
   type HostFact
 } from './import.ts'
-import { createJobs, allNodes, pickNodes } from './jobs.ts'
+import { createJobs, allNodes, credentialDigest, pickNodes } from './jobs.ts'
 import {
   isCredentialKey,
   isPlainObject,
@@ -185,6 +185,13 @@ export function createActivate(deps: WorkerDeps): (orca: OrcaWorkerApi) => void 
       run: deps.run,
       loadConfig: () => store.load(),
       secret: (profile) => store.secret(profile),
+      keyHashes: async () => {
+        // Read once per refresh: a key changes only when its template is saved.
+        const { profiles } = await store.load()
+        const hashes: Record<string, string> = {}
+        for (const name of Object.keys(profiles)) hashes[name] = credentialDigest(await store.secret(name))
+        return hashes
+      },
       post: onJob,
       onStatus: (status) => orca.panels.post('cs.status.updated', { status }),
       now: deps.now,

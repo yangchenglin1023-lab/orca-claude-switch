@@ -1,7 +1,7 @@
 // What a switch would change on one node, worked out from what the node has now and the template.
 // Shown before the person confirms; nothing here touches the node.
 import { MANAGED_ENV_KEYS } from './local.ts'
-import { CREDENTIAL_KEYS, isPlainObject, type Profile } from './model.ts'
+import { CREDENTIAL_KEYS, effectiveModel, isPlainObject, type Profile } from './model.ts'
 import type { RawShow } from './remote.ts'
 
 export type PreviewRow = { label: string; from: string; to: string; changed: boolean }
@@ -46,8 +46,8 @@ export function buildPreview(name: string, raw: RawShow, profile: Profile, prese
     row('Base URL', text(currentEnv.ANTHROPIC_BASE_URL), text(nextEnv.ANTHROPIC_BASE_URL)),
     row(
       '模型',
-      text(current.model) || text(currentEnv.ANTHROPIC_MODEL),
-      text(profile.settings.model) || text(nextEnv.ANTHROPIC_MODEL)
+      effectiveModel(currentEnv, current.model),
+      effectiveModel(nextEnv, profile.settings.model)
     ),
     row('凭据', text(raw.credential_type) || '未配置', profile.credentialKey),
     row(

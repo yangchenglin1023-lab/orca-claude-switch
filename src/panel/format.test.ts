@@ -45,8 +45,23 @@ test('a node is normal, missing, failed or not read yet', () => {
 
 test('a node on a template says so, and says when only the provider is the same', () => {
   assert.deepEqual(templateLine(status({ matchedProfile: 'kimi', matchedModel: true })), { text: 'kimi', tone: 'success', exact: true })
-  assert.deepEqual(templateLine(status({ matchedProfile: 'glm', matchedModel: false })), { text: 'glm', tone: 'accent', exact: false })
+  assert.deepEqual(templateLine(status({ matchedProfile: 'glm', matchedModel: false })), {
+    text: 'glm（模型不同）',
+    tone: 'accent',
+    exact: false
+  })
   assert.deepEqual(templateLine(status({ matchedProfile: null })), { text: '自定义配置', tone: 'neutral', exact: false })
+  // Same provider and model as the template, but another key: said on the badge.
+  assert.deepEqual(templateLine(status({ matchedProfile: 'glm', matchedModel: true, matchedKey: false })), {
+    text: 'glm（密钥不同）',
+    tone: 'accent',
+    exact: false
+  })
+  assert.deepEqual(templateLine(status({ matchedProfile: 'glm-half', matchedModel: true, matchedKey: true })), {
+    text: 'glm-half',
+    tone: 'success',
+    exact: true
+  })
   assert.equal(templateLine(status({ exists: false })), null)
   assert.equal(templateLine(undefined), null)
 })

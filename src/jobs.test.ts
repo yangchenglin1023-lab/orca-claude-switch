@@ -1,6 +1,7 @@
 // Switch jobs and status reads, over a stand-in for the nodes.
+import { createHash } from 'node:crypto'
 import { assert, test } from 'orca/testing'
-import { createJobs, buildApplyPayload, allNodes } from './jobs.ts'
+import { createJobs, buildApplyPayload, allNodes, credentialDigest } from './jobs.ts'
 import { localNode, type Config, type Job, type Node, type NodeStatus } from './model.ts'
 import type { Payload, RawApply, RawShow } from './remote.ts'
 
@@ -42,6 +43,7 @@ const RAW_SHOW: RawShow = {
   model: 'opus',
   credential: 'Auth Token（已隐藏）',
   credential_type: 'ANTHROPIC_AUTH_TOKEN',
+  credential_hash: '',
   context: '',
   effort_level: '',
   hooks_present: false,
@@ -74,6 +76,13 @@ function harness(over: { config?: Config; secrets?: Record<string, string>; run?
     },
     loadConfig: async () => over.config ?? config(),
     secret: async (name) => (over.secrets ? (over.secrets[name] ?? '') : 'sk-key'),
+    keyHashes: async () => {
+      const hashes: Record<string, string> = {}
+      for (const name of Object.keys((over.config ?? config()).profiles)) {
+        hashes[name] = credentialDigest(over.secrets ? (over.secrets[name] ?? '') : 'sk-key')
+      }
+      return hashes
+    },
     post: (job) => posts.push(job),
     now: () => 1_000,
     newId: () => `job-${posts.length}`
@@ -294,6 +303,36 @@ test('refresh reads every node, names the profile it matches, and keeps failures
   const one = await h.jobs.refresh(['本机'])
   assert.deepEqual(one.map((status) => status.name), ['本机'])
   await assert.rejects(() => h.jobs.refresh(['zzz']), /没有这个节点/)
+})
+
+test('templates that differ only by their key are told apart by the key on the node', async () => {
+  const glm = {
+    credentialKey: 'ANTHROPIC_AUTH_TOKEN' as const,
+    settings: { env: { ANTHROPIC_BASE_URL: 'https://g', ANTHROPIC_AUTH_TOKEN: '{{SECRET}}' }, model: 'opus' }
+  }
+  const profiles = { glm, 'glm-half': glm }
+  const secrets = { glm: 'tok-full', 'glm-half': 'tok-half' }
+  const onNode = (hash: string) => harness({ config: config({ profiles }), secrets, run: async () => ({ ...RAW_SHOW, credential_hash: hash }) })
+
+  // The node holds the second template's key: that is the one it is on, not the first look-alike.
+  const half = (await onNode(createHash('sha256').update('tok-half').digest('hex')).jobs.refresh(['a']))[0]!
+  assert.equal(half.matchedProfile, 'glm-half')
+  assert.equal(half.matchedModel, true)
+  assert.equal(half.matchedKey, true)
+  // The digest stays in the worker; the panel only learns that the key is the same.
+  assert.equal('credential_hash' in half, false)
+  assert.ok(!JSON.stringify(half).includes(createHash('sha256').update('tok-half').digest('hex')))
+
+  // A key that belongs to neither: named as the provider's template, with the difference said.
+  const other = (await onNode(createHash('sha256').update('tok-someone-else').digest('hex')).jobs.refresh(['a']))[0]!
+  assert.equal(other.matchedProfile, 'glm')
+  assert.equal(other.matchedModel, true)
+  assert.equal(other.matchedKey, false)
+
+  // Without a key on the node, or without the templates' keys, nothing can be said about it.
+  const bare = (await onNode('').jobs.refresh(['a']))[0]!
+  assert.equal(bare.matchedProfile, 'glm')
+  assert.equal(bare.matchedKey, undefined)
 })
 
 test('stop() ends a running job', async () => {

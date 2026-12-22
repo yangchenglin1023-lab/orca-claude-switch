@@ -1,6 +1,7 @@
 // The local node's four actions, on temporary home directories, checked against the Python
 // script the remote nodes run: the two must read and write the same files the same way.
 import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -63,6 +64,7 @@ test('show reports a config without ever returning the key', async () => {
     assert.equal(empty.exists, false)
     assert.equal(empty.credential, '未配置')
     assert.equal(empty.base_url, '')
+    assert.equal(empty.credential_hash, '')
 
     await seed(root, { env: { ANTHROPIC_BASE_URL: 'https://x', ANTHROPIC_API_KEY: 'sk-very-secret-value-1234' }, model: 'm' }, {})
     const shown = await localShow(root)
@@ -73,6 +75,12 @@ test('show reports a config without ever returning the key', async () => {
     assert.deepEqual((shown.settings.env as Record<string, string>).ANTHROPIC_API_KEY, '{{SECRET}}')
     assert.ok(!JSON.stringify(shown).includes('sk-very-secret-value-1234'))
     assert.equal(shown.api_key_approved, false)
+    // A digest of the key, so templates that differ only by their key can be told apart.
+    assert.equal(shown.credential_hash, createHash('sha256').update('sk-very-secret-value-1234').digest('hex'))
+
+    // Claude Code lets ANTHROPIC_MODEL win over the "model" key: that is the model reported.
+    await seed(root, { env: { ANTHROPIC_BASE_URL: 'https://x', ANTHROPIC_AUTH_TOKEN: 'tok', ANTHROPIC_MODEL: 'MiniMax-M4[1m]' }, model: 'haiku' }, {})
+    assert.equal((await localShow(root)).model, 'MiniMax-M4[1m]')
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -451,7 +459,8 @@ test('the Node and Python implementations agree on every action', async (t) => {
     assert.deepEqual(viaPython.files, viaNode.files)
     // And the last action's show really was the restored one, in both.
     const last = viaNode.results[viaNode.results.length - 1] as RawShow
-    assert.equal(last.model, 'new')
+    // The template sets ANTHROPIC_MODEL as well as the model key: env is the one in effect.
+    assert.equal(last.model, 'mm')
     assert.equal(last.base_url, 'https://new.example.com/api')
     // The last switch was told to leave these alone: the node kept its own, not the template's.
     assert.equal(last.hooks_present, true)

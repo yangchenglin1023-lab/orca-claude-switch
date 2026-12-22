@@ -1,6 +1,7 @@
 // The checks the standalone app makes, and the redaction the panel and worker rely on.
 import { assert, test } from 'orca/testing'
 import {
+  effectiveModel,
   isPlainObject,
   matchProfile,
   redactSettings,
@@ -11,6 +12,7 @@ import {
   type Profile
 } from './model.ts'
 import { sanitizeConfig } from './store.ts'
+import { credentialDigest } from './jobs.ts'
 
 const node = (over: Partial<Node> = {}): Node => ({
   name: 'a',
@@ -85,6 +87,55 @@ test('matchProfile finds the profile with the same Base URL, and says whether th
   assert.deepEqual(matchProfile({ baseUrl: 'https://g', model: 'sonnet' }, profiles), { name: 'glm', sameModel: false })
   assert.equal(matchProfile({ baseUrl: 'https://other', model: 'm' }, profiles), null)
   assert.equal(matchProfile({ baseUrl: '', model: '' }, profiles), null)
+})
+
+test('the model in effect is the one env names, before the model key', () => {
+  assert.equal(effectiveModel({ ANTHROPIC_MODEL: 'MiniMax-M4[1m]' }, 'haiku'), 'MiniMax-M4[1m]')
+  assert.equal(effectiveModel({}, 'haiku'), 'haiku')
+  assert.equal(effectiveModel(undefined, 'opus'), 'opus')
+  // A value that is not text is not a model name.
+  assert.equal(effectiveModel({ ANTHROPIC_MODEL: 1 }, 'opus'), 'opus')
+  assert.equal(effectiveModel(null, 'opus'), 'opus')
+  assert.equal(effectiveModel({}, undefined), '')
+  // So a template and a node that both name the model in env are the same model.
+  const byEnv = { m: profile({ settings: { env: { ANTHROPIC_BASE_URL: 'https://api.example.com', ANTHROPIC_MODEL: 'x' }, model: 'haiku' } }) }
+  assert.deepEqual(matchProfile({ baseUrl: 'https://api.example.com', model: 'x' }, byEnv), { name: 'm', sameModel: true })
+})
+
+test('with the keys known, the key on the node picks between templates that look alike', () => {
+  const glm = profile({
+    credentialKey: 'ANTHROPIC_AUTH_TOKEN',
+    settings: { env: { ANTHROPIC_BASE_URL: 'https://g', ANTHROPIC_AUTH_TOKEN: SECRET_PLACEHOLDER }, model: 'opus' }
+  })
+  const profiles = { glm, 'glm-half': glm, kimi: profile() }
+  const keyHashes = { glm: credentialDigest('tok-full'), 'glm-half': credentialDigest(' tok-half '), kimi: credentialDigest('k') }
+  // The digest ignores the spaces around a key, as the switch does when it sends it.
+  assert.equal(credentialDigest('tok-half'), keyHashes['glm-half'])
+  assert.equal(credentialDigest('   '), '')
+
+  assert.deepEqual(matchProfile({ baseUrl: 'https://g', model: 'opus', credentialHash: keyHashes['glm-half'] }, profiles, keyHashes), {
+    name: 'glm-half',
+    sameModel: true,
+    sameKey: true
+  })
+  assert.deepEqual(matchProfile({ baseUrl: 'https://g', model: 'sonnet', credentialHash: keyHashes.glm }, profiles, keyHashes), {
+    name: 'glm',
+    sameModel: false,
+    sameKey: true
+  })
+  // Another key at the same provider: the first of them, and the difference is said.
+  assert.deepEqual(matchProfile({ baseUrl: 'https://g', model: 'opus', credentialHash: 'other' }, profiles, keyHashes), {
+    name: 'glm',
+    sameModel: true,
+    sameKey: false
+  })
+  // Nothing to compare the key with: only the provider and the model are looked at.
+  assert.deepEqual(matchProfile({ baseUrl: 'https://g', model: 'opus' }, profiles, keyHashes), { name: 'glm', sameModel: true })
+  assert.deepEqual(matchProfile({ baseUrl: 'https://g', model: 'opus', credentialHash: 'x' }, profiles, {}), {
+    name: 'glm',
+    sameModel: true
+  })
+  assert.equal(matchProfile({ baseUrl: 'https://g', model: 'opus', credentialHash: 'x' }, { kimi: profile() }, keyHashes), null)
 })
 
 test('sanitizeConfig keeps what is usable and names what it drops', () => {

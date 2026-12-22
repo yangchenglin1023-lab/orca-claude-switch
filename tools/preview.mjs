@@ -7,6 +7,7 @@
 //
 // The page talks to the worker through a small shim that speaks the same shape as window.orca:
 // plugin.request goes to POST /__request, and what the worker posts goes out on /__events.
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -73,6 +74,12 @@ const PROFILES = {
   }
 }
 
+// A second account at the same provider: the same settings as glm, another key. Nodes report
+// a digest of their key, which is the only way to tell the two apart.
+PROFILES['glm-spare'] = { ...PROFILES.glm, settings: structuredClone(PROFILES.glm.settings) }
+
+const digest = (value) => createHash('sha256').update(String(value)).digest('hex')
+
 /** What each node has now; a switch rewrites it, so the next read shows the result. */
 function initialNodes() {
   const minimax = (hostname, user) => ({
@@ -80,9 +87,11 @@ function initialNodes() {
     hostname,
     user,
     base_url: 'https://api.minimax.cn/anthropic',
-    model: 'haiku',
+    // As a real node reports it: ANTHROPIC_MODEL wins over the "model": "haiku" these were given.
+    model: 'MiniMax-M4[1m]',
     credential: 'Auth Token（已隐藏）',
     credential_type: 'ANTHROPIC_AUTH_TOKEN',
+    credential_hash: digest('tok-fixture-minimax'),
     effort_level: '',
     context: '',
     hooks_present: true,
@@ -112,6 +121,7 @@ function initialNodes() {
     model,
     credential: 'Auth Token（已隐藏）',
     credential_type: 'ANTHROPIC_AUTH_TOKEN',
+    credential_hash: digest('tok-fixture-glm'),
     effort_level: 'xhigh',
     context: '',
     hooks_present: true,
@@ -146,6 +156,7 @@ function initialNodes() {
       base_url: '',
       model: '',
       credential: '未配置',
+      credential_hash: '',
       credential_type: '',
       effort_level: '',
       context: '',
@@ -182,7 +193,12 @@ export async function startPreview({ port = 0 } = {}) {
   )
 
   let config = { ...emptyConfig(), nodes: structuredClone(NODES), profiles: structuredClone(PROFILES) }
-  const secrets = { kimi: 'sk-fixture-kimi', glm: 'tok-fixture-glm', 'minimax-scale': 'tok-fixture-minimax' }
+  const secrets = {
+    kimi: 'sk-fixture-kimi',
+    glm: 'tok-fixture-glm',
+    'glm-spare': 'tok-fixture-glm-spare',
+    'minimax-scale': 'tok-fixture-minimax'
+  }
   let nodes = initialNodes()
   const backups = new Map()
   let backupCounter = 0
@@ -247,9 +263,10 @@ export async function startPreview({ port = 0 } = {}) {
         ...state,
         exists: true,
         base_url: settings.env.ANTHROPIC_BASE_URL,
-        model: settings.model ?? '',
+        model: settings.env?.ANTHROPIC_MODEL || settings.model || '',
         credential: credential === 'ANTHROPIC_API_KEY' ? 'API Key（已隐藏）' : 'Auth Token（已隐藏）',
         credential_type: credential,
+        credential_hash: digest(payload.settings.env[credential]),
         effort_level: settings.effortLevel ?? '',
         hooks_present: Boolean(settings.hooks),
         env_keys: Object.keys(settings.env).sort(),
