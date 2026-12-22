@@ -48,7 +48,7 @@
         "id": "claude-switch",
         "text": "Claude 切换",
         "icon": "zap",
-        "tooltip": "Claude 远程配置切换：点击打开面板",
+        "tooltip": "模型配置切换：点击打开面板",
         "command": "claude-switch.show"
       }
     ]
