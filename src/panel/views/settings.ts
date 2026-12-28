@@ -87,17 +87,20 @@ export function mountSettings(root: HTMLElement, store: Store): () => void {
           ? found.found
             ? html`<div class="section" style="margin-top:12px">
                 <div>
-                  ${found.nodes.length} 个节点、${found.profiles.length} 个模板${found.error ? '；密钥库无法读取' : `、${found.secrets} 个密钥`}
+                  ${found.nodes.length} 个节点、${found.profiles.length} 个模板${found.keyStore ? '；另有密钥库文件（未读取）' : '；没有密钥库文件'}
                 </div>
                 <div class="field-hint">
                   ${found.nodes.join('、')}${found.profiles.length > 0 ? `；模板：${found.profiles.map((profile) => profile.name).join('、')}` : ''}
                 </div>
-                ${found.error ? html`<div class="form-error">${found.error}</div>` : ''}
                 <div class="option" style="padding:8px 10px">
-                  ${toggle(S.withSecrets, 'toggle-with-secrets', '同时迁移 API Key')}
+                  ${found.keyStore ? toggle(S.withSecrets, 'toggle-with-secrets', '同时迁移 API Key') : ''}
                   <div class="option-text">
                     <div class="option-title">同时迁移 API Key</div>
-                    <div class="option-hint">密钥会转存到本插件的加密密钥库。</div>
+                    <div class="option-hint">
+                      ${found.keyStore
+                        ? '勾选并点“导入”后，才会用 Windows DPAPI 解密独立版的密钥库（secrets.dpapi），把密钥转存到本插件的加密密钥库；密钥不会显示，也不会写进配置。'
+                        : '没有找到独立版的密钥库文件，这一项不可用。'}
+                    </div>
                   </div>
                 </div>
                 <div class="row-gap">

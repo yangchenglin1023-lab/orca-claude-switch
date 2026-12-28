@@ -1,4 +1,4 @@
-/* Claude 远程配置切换 · panel styles.
+/* 模型配置切换（非官方）· panel styles.
    Colours come from Orca's theme (--orca-*), so the panel follows it in light and dark.
    Motion is CSS only: enter animations, transitions on state, and nothing at all when the
    system asks for reduced motion. */
@@ -31,9 +31,26 @@
   --warning-soft: color-mix(in srgb, var(--warning) 14%, transparent);
   --danger-tint: color-mix(in srgb, var(--danger) 14%, transparent);
   --primary-soft: color-mix(in srgb, var(--primary) 16%, transparent);
+  /* The distribution's colours, one per template in its list order (a categorical palette
+     checked for colour-blind separation on this card colour; the legend names every part, so
+     nothing depends on colour alone). The greys are the states that are not templates. */
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-7: #9887ef;
+  --series-8: #eb6263;
+  --series-4-ink: #ffffff;
+  --series-other: color-mix(in srgb, var(--muted-fg) 55%, transparent);
+  --series-missing: color-mix(in srgb, var(--muted-fg) 24%, transparent);
+  --series-unknown: var(--muted);
+  --status-critical: #dc3c3d;
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.12);
   --shadow-md: 0 10px 30px -10px rgb(0 0 0 / 0.45), 0 2px 8px -2px rgb(0 0 0 / 0.25);
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --fast: 150ms;
   --normal: 240ms;
   --slow: 420ms;
@@ -43,6 +60,15 @@ html.light {
   --success: #1f9d62;
   --warning: #c77c0a;
   --danger-soft: #d1343a;
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
+  --series-4-ink: #0b0b0b;
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);
   --shadow-md: 0 12px 32px -12px rgb(0 0 0 / 0.28), 0 2px 8px -2px rgb(0 0 0 / 0.1);
 }
@@ -104,6 +130,25 @@ textarea {
   padding: 10px 12px 0;
 }
 
+/* A line that travels along the foot of the header while the nodes are being read. */
+.topbar::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--primary), transparent);
+  background-size: 200% 100%;
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease);
+}
+
+.app.is-loading .topbar::after {
+  opacity: 1;
+  animation: shimmer 1.2s linear infinite;
+}
+
 .brand {
   display: flex;
   align-items: center;
@@ -135,6 +180,19 @@ textarea {
   font-weight: 600;
   font-size: 13.5px;
   letter-spacing: 0.01em;
+}
+
+.brand-tag {
+  display: inline-block;
+  margin-left: 7px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted-fg);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 16px;
+  vertical-align: 1px;
 }
 
 .brand-sub {
@@ -218,9 +276,10 @@ textarea {
   gap: 14px;
 }
 
+/* A view enters from the side its tab is on (--dir), or from below when it is the first one. */
 .view.is-entering > * {
-  animation: rise var(--slow) var(--ease) both;
-  animation-delay: calc(var(--i, 0) * 45ms);
+  animation: view-in var(--slow) var(--ease) both;
+  animation-delay: calc(var(--i, 0) * 50ms);
 }
 
 .section {
@@ -565,7 +624,6 @@ textarea {
   border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--border));
   background: linear-gradient(180deg, color-mix(in srgb, var(--warning) 9%, var(--card)), var(--card) 70%);
   border-radius: calc(var(--radius) + 2px);
-  padding: 10px 12px 12px;
   animation: rise var(--normal) var(--ease) both;
 }
 
@@ -573,29 +631,100 @@ textarea {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
   font-weight: 600;
   font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
 }
 
-.candidates-head .icon {
+.candidates-head > .icon:first-child {
   color: var(--warning);
 }
 
+.candidates-head .chev {
+  transition: transform var(--normal) var(--ease);
+}
+
+.candidates.is-open .candidates-head .chev {
+  transform: rotate(180deg);
+}
+
 .candidates-sub {
+  flex: 1;
+  min-width: 0;
   color: var(--muted-fg);
+  font-weight: 400;
   font-size: 11.5px;
-  margin: 2px 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.candidates-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 10px 10px;
 }
 
 .candidate {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px;
-  margin-top: 6px;
+  padding: 7px 8px;
   border-radius: var(--radius);
   background: color-mix(in srgb, var(--bg) 55%, transparent);
   border: 1px solid var(--border);
+}
+
+.help {
+  padding: 10px 12px 12px;
+  animation: rise var(--normal) var(--ease) both;
+}
+
+.help-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.keys {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 7px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.keys dt {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted-fg);
+}
+
+.keys dd {
+  margin: 0;
+}
+
+kbd {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.5;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--muted);
+  color: var(--fg);
 }
 
 .candidate-main {
@@ -625,7 +754,8 @@ textarea {
   left: 12px;
   right: 12px;
   bottom: 14px;
-  z-index: 40;
+  /* Under a modal: a toast must never cover the buttons of the question being asked. */
+  z-index: 25;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -650,9 +780,125 @@ textarea {
   animation: toast-out 200ms var(--ease) both;
 }
 
-/* The switch tab has an action bar at its foot: toasts sit above it. */
-.app.has-bar .toasts {
+/* The switch tab has an action bar at its foot, the other tabs the job dock: toasts sit above. */
+.app.has-bar .toasts,
+.app.has-dock .toasts {
   bottom: 76px;
+}
+
+/* ---- the job dock: a switch in progress, or how it ended, on the tabs that are not 切换 ---- */
+
+.dock {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 15;
+  border-radius: calc(var(--radius) + 4px);
+  border: 1px solid var(--border);
+  background: var(--popover);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  transform: translateY(calc(100% + 24px));
+  opacity: 0;
+  visibility: hidden;
+  transition: transform var(--normal) var(--ease), opacity var(--normal) var(--ease), visibility 0s linear var(--normal);
+}
+
+.dock.is-shown {
+  transform: none;
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+.dock.is-running {
+  border-color: color-mix(in srgb, var(--primary) 50%, var(--border));
+}
+
+.dock.is-done {
+  border-color: color-mix(in srgb, var(--success) 40%, var(--border));
+}
+
+.dock.is-failed {
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
+}
+
+.dock-progress {
+  height: 3px;
+  background: var(--muted);
+}
+
+.dock-fill {
+  position: relative;
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--primary) 80%, #fff 20%), var(--primary));
+  transition: width var(--slow) var(--ease);
+}
+
+.dock-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.45), transparent);
+  background-size: 200% 100%;
+  animation: shimmer 1.2s linear infinite;
+}
+
+.dock-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 8px 10px 12px;
+}
+
+.dock-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.dock.is-done .dock-icon {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.dock.is-failed .dock-icon {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.dock-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.dock-text b {
+  font-weight: 600;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dock-text span {
+  color: var(--muted-fg);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app.has-dock .content {
+  padding-bottom: 92px;
 }
 
 .toast.is-success .icon {
@@ -669,6 +915,199 @@ textarea {
 
 /* ---- overview ---------------------------------------------------------------------------- */
 
+/* The distribution: one whole (every node) split into parts (what each node is on). */
+.dist {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+
+.dist-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dist-title {
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.dist-total {
+  color: var(--muted-fg);
+  font-size: 11.5px;
+}
+
+.segbar {
+  display: flex;
+  /* The gap is the surface showing through: it separates the parts, nothing is outlined. */
+  gap: 2px;
+  height: 28px;
+}
+
+.segbar.is-empty::before {
+  content: '';
+  flex: 1;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--muted) 25%, color-mix(in srgb, var(--muted) 60%, var(--fg) 8%) 37%, var(--muted) 63%);
+  background-size: 400% 100%;
+  animation: shimmer 1.4s ease infinite;
+}
+
+.seg {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 3px;
+  border-radius: 4px;
+  background: var(--seg);
+  color: var(--seg-ink, #fff);
+  container-type: inline-size;
+  transition: flex-grow var(--slow) var(--ease), opacity var(--normal) var(--ease);
+}
+
+/* `.row.is-entering` is declared later with the same weight: these two say `.row` too. */
+.row.seg.is-entering {
+  transform-origin: left center;
+  animation: seg-in var(--slow) var(--ease) both;
+  animation-delay: calc(var(--i, 0) * 70ms);
+}
+
+.seg.is-dim {
+  opacity: 0.32;
+}
+
+.seg-btn {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0 7px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+}
+
+.seg-btn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* A part too narrow for its figure prints none; the legend beside it carries the number. */
+@container (max-width: 24px) {
+  .seg-label {
+    display: none;
+  }
+}
+
+.seg-btn::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translate(-50%, 4px);
+  padding: 5px 9px;
+  border-radius: var(--radius);
+  background: var(--popover);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--fast) var(--ease), transform var(--fast) var(--ease);
+  z-index: 5;
+}
+
+.seg-btn:hover::after,
+.seg-btn:focus-visible::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* The first and last parts keep their tip inside the panel. */
+.seg.is-first .seg-btn::after,
+.seg.is-last .seg-btn::after {
+  transform: translateY(4px);
+}
+
+.seg.is-first .seg-btn::after {
+  left: 0;
+}
+
+.seg.is-last .seg-btn::after {
+  left: auto;
+  right: 0;
+}
+
+.seg.is-first .seg-btn:hover::after,
+.seg.is-first .seg-btn:focus-visible::after,
+.seg.is-last .seg-btn:hover::after,
+.seg.is-last .seg-btn:focus-visible::after {
+  transform: none;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.legend-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted-fg);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: color var(--fast) var(--ease), border-color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+
+.legend-chip:hover {
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--border) 50%, var(--fg) 22%);
+}
+
+.legend-chip.is-on {
+  color: var(--fg);
+  background: var(--accent);
+  border-color: color-mix(in srgb, var(--primary) 50%, transparent);
+}
+
+.legend-name {
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.legend-count {
+  font-weight: 600;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: var(--seg);
+  flex: none;
+}
+
 .tiles {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -680,7 +1119,7 @@ textarea {
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  padding: 9px 10px;
+  padding: 8px 10px;
   border-radius: calc(var(--radius) + 2px);
   border: 1px solid var(--border);
   background: var(--card);
@@ -703,13 +1142,46 @@ textarea {
   font-size: 20px;
   font-weight: 650;
   line-height: 1.1;
-  font-variant-numeric: tabular-nums;
-  animation: pop var(--normal) var(--ease) both;
 }
 
 .tile-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   font-size: 11px;
   color: var(--muted-fg);
+  white-space: nowrap;
+}
+
+/* A narrow sidebar: the tiles keep their labels on one line by dropping the dots. */
+@media (max-width: 380px) {
+  .tile {
+    padding: 8px;
+  }
+
+  .tile-dot {
+    display: none;
+  }
+}
+
+.tile-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: color-mix(in srgb, var(--muted-fg) 55%, transparent);
+}
+
+.tile.is-ok .tile-dot {
+  background: var(--success);
+}
+
+.tile.is-bad .tile-dot {
+  background: var(--danger-soft);
+}
+
+.tile.is-missing .tile-dot {
+  background: var(--warning);
 }
 
 .tile.is-ok .tile-value {
@@ -762,39 +1234,92 @@ textarea {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 22%, transparent);
 }
 
-.node-list {
+/* The nodes, grouped by what they are on: one card per group, its header the legend. */
+.groups {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
 }
 
-.node-row {
+.group {
   border-radius: calc(var(--radius) + 2px);
   border: 1px solid var(--border);
   background: var(--card);
+  box-shadow: var(--shadow-sm);
   overflow: hidden;
-  transition: border-color var(--normal) var(--ease), box-shadow var(--normal) var(--ease), background var(--normal) var(--ease);
+  min-width: 0;
+}
+
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px 7px 12px;
+  background: color-mix(in srgb, var(--muted) 50%, transparent);
+  border-bottom: 1px solid var(--border);
+}
+
+.group-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.group-name {
+  font-weight: 600;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.group-sub {
+  color: var(--muted-fg);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-count {
+  color: var(--muted-fg);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.group-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.node-row {
+  min-width: 0;
+  transition: background var(--normal) var(--ease);
+}
+
+.node-row + .node-row {
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
 
 .node-row:hover {
-  border-color: color-mix(in srgb, var(--border) 55%, var(--fg) 18%);
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 .node-row.is-expanded {
-  border-color: color-mix(in srgb, var(--primary) 50%, var(--border));
-  box-shadow: 0 8px 24px -16px color-mix(in srgb, var(--primary) 70%, transparent);
+  background: color-mix(in srgb, var(--primary) 4%, transparent);
 }
 
 .node-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   width: 100%;
-  padding: 10px 12px;
-  border: 0;
-  background: none;
-  text-align: left;
+  padding: 8px 8px 8px 12px;
   cursor: pointer;
+}
+
+.node-head:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
 }
 
 .node-main {
@@ -844,6 +1369,23 @@ textarea {
   transform: rotate(180deg);
 }
 
+.quick-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+}
+
+.quick-btn .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.node-row:hover .quick-btn,
+.quick-btn:focus-visible {
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
 .node-body {
   display: grid;
   grid-template-rows: 0fr;
@@ -872,6 +1414,18 @@ textarea {
 .node-row.is-expanded .node-detail {
   opacity: 1;
   transform: none;
+}
+
+/* A node read again after a switch or a restore: it glows, and its new template flips in. */
+.row.node-row.is-fresh,
+.row.pick.is-fresh {
+  animation: fresh 2.8s var(--ease) both;
+}
+
+.node-row.is-fresh .badge,
+.pick.is-fresh .badge {
+  animation: flip-in 700ms var(--spring) both;
+  animation-delay: 120ms;
 }
 
 .kv {
@@ -971,25 +1525,159 @@ textarea {
   max-width: 30ch;
 }
 
-/* ---- switch ------------------------------------------------------------------------------ */
+/* ---- quick switch, and anything else that unfolds ------------------------------------------- */
 
-.tpl-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--normal) var(--ease);
 }
 
-.tpl-card {
+.fold.is-open {
+  grid-template-rows: 1fr;
+}
+
+.fold-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.quick {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  background: color-mix(in srgb, var(--primary) 6%, var(--card));
+  border-bottom: 1px solid var(--border);
+}
+
+.node-detail .quick {
+  margin: 2px -12px -12px;
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+}
+
+.quick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.quick-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.quick-title .icon {
+  color: var(--primary);
+}
+
+.quick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.quick-item {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 10px 12px;
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--card);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+
+.quick-item:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--primary) 55%, transparent);
+  background: color-mix(in srgb, var(--primary) 7%, var(--card));
+  transform: translateX(2px);
+}
+
+.quick-item:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.quick-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.quick-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.quick-sub {
+  color: var(--muted-fg);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quick-tag {
+  color: var(--muted-fg);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.fold.is-open .quick-item {
+  animation: rise var(--normal) var(--ease) both;
+}
+
+.fold.is-open .quick-item:nth-child(2) {
+  animation-delay: 40ms;
+}
+
+.fold.is-open .quick-item:nth-child(3) {
+  animation-delay: 80ms;
+}
+
+.fold.is-open .quick-item:nth-child(4) {
+  animation-delay: 120ms;
+}
+
+.fold.is-open .quick-item:nth-child(n + 5) {
+  animation-delay: 160ms;
+}
+
+/* ---- switch ------------------------------------------------------------------------------ */
+
+.tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 6px;
+}
+
+.tpl-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px;
   border-radius: calc(var(--radius) + 2px);
   border: 1px solid var(--border);
   background: var(--card);
   text-align: left;
   cursor: pointer;
+  overflow: hidden;
   transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease), transform var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
 }
 
@@ -1002,6 +1690,17 @@ textarea {
   border-color: color-mix(in srgb, var(--primary) 70%, transparent);
   background: color-mix(in srgb, var(--primary) 8%, var(--card));
   box-shadow: 0 8px 22px -16px color-mix(in srgb, var(--primary) 80%, transparent);
+}
+
+/* The chosen template is swept by a band of light, once. */
+.tpl-card.is-selected::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 35%, color-mix(in srgb, var(--primary) 30%, transparent) 50%, transparent 65%) no-repeat;
+  background-size: 250% 100%;
+  pointer-events: none;
+  animation: sheen 900ms var(--ease) both;
 }
 
 /* Every list row is a `.row` wrapper that reconcile keeps, so it can enter and leave. */
@@ -1083,7 +1782,7 @@ textarea {
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 7px 10px;
   border-radius: var(--radius);
   border: 1px solid var(--border);
   background: var(--card);
@@ -1106,6 +1805,12 @@ textarea {
   cursor: not-allowed;
 }
 
+.pick-tag {
+  color: var(--muted-fg);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .check {
   width: 16px;
   height: 16px;
@@ -1126,6 +1831,21 @@ textarea {
   transition: transform var(--fast) var(--ease);
 }
 
+/* A tick is drawn, not faded in. */
+.check .icon path,
+.job-item.is-done .state .icon path,
+.job-item.is-failed .state .icon path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+}
+
+.pick.is-checked .check .icon path,
+.check.is-on .icon path,
+.job-item.is-done .state .icon path,
+.job-item.is-failed .state .icon path {
+  animation: draw 280ms var(--ease) 60ms forwards;
+}
+
 .pick.is-checked .check .icon,
 .check.is-on .icon {
   transform: scale(1);
@@ -1136,12 +1856,18 @@ textarea {
   background: var(--primary);
 }
 
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .option {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 10px 12px;
-  border-radius: calc(var(--radius) + 2px);
+  padding: 8px 10px;
+  border-radius: var(--radius);
   border: 1px solid var(--border);
   background: var(--card);
 }
@@ -1200,6 +1926,75 @@ textarea {
   margin: 4px -12px -28px;
   padding: 10px 12px 16px;
   background: linear-gradient(180deg, transparent, var(--bg) 28%);
+}
+
+/* Nothing to switch yet: a solid, quiet button, so the list does not show through it. */
+.sticky-bar .btn:disabled {
+  opacity: 1;
+  background: var(--muted);
+  color: var(--muted-fg);
+  box-shadow: none;
+}
+
+/* While a switch runs, the bar is its progress and its cancel button. */
+.sticky-bar.is-running {
+  background: var(--card);
+  border-top: 1px solid color-mix(in srgb, var(--primary) 45%, var(--border));
+  box-shadow: 0 -8px 24px -16px rgb(0 0 0 / 0.5);
+}
+
+.bar-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--muted);
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+.bar-fill {
+  position: relative;
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--primary) 80%, #fff 20%), var(--primary));
+  transition: width var(--slow) var(--ease);
+}
+
+.bar-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.45), transparent);
+  background-size: 200% 100%;
+  animation: shimmer 1.2s linear infinite;
+}
+
+.bar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 38px;
+  padding: 0 2px;
+}
+
+.bar-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.bar-status > .icon {
+  color: var(--primary);
+}
+
+.bar-count {
+  color: var(--muted-fg);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .job {
@@ -1330,6 +2125,10 @@ textarea {
 
 .job-item.is-failed .job-item-text {
   color: var(--danger-soft);
+}
+
+.job-item.is-unverified .job-item-text {
+  color: var(--warning);
 }
 
 .job-hint {
@@ -1611,6 +2410,7 @@ textarea {
 }
 
 .item-sub {
+  display: block;
   color: var(--muted-fg);
   font-size: 11.5px;
   overflow: hidden;
@@ -1702,6 +2502,12 @@ textarea {
 .modal-text {
   color: var(--muted-fg);
   overflow-wrap: anywhere;
+}
+
+.modal-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .modal-foot {
@@ -1816,6 +2622,74 @@ textarea {
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+/* From the side the new tab is on (--dir is -1, 0 or 1), or from below for the first view. */
+@keyframes view-in {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--dir, 0) * 18px)) translateY(calc(8px * (1 - var(--dir, 0) * var(--dir, 0))));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes seg-in {
+  from {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes fresh {
+  0% {
+    background-color: color-mix(in srgb, var(--success) 28%, transparent);
+    box-shadow: inset 3px 0 0 var(--success);
+  }
+  40% {
+    background-color: color-mix(in srgb, var(--success) 16%, transparent);
+    box-shadow: inset 3px 0 0 var(--success);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: inset 3px 0 0 transparent;
+  }
+}
+
+@keyframes flip-in {
+  0% {
+    opacity: 0;
+    transform: perspective(400px) rotateX(-90deg);
+  }
+  60% {
+    opacity: 1;
+    transform: perspective(400px) rotateX(14deg);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes sheen {
+  from {
+    background-position: 50% 0;
+  }
+  to {
+    background-position: 10% 0;
   }
 }
 

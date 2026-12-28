@@ -1,6 +1,9 @@
-# Model Config Switch for Claude Code
+# Unofficial Model Config Switch for Claude Code
 
-在 Orca 里叫“模型配置切换”。在 Orca 右侧边栏里，批量切换**本机**和**多台 SSH 服务器**上 Claude Code 的模型配置（`~/.claude/settings.json` 与 `~/.claude.json` 里的 Base URL、模型、API Key）：模板管理、并行切换、变更预览、自动备份、一键回滚。
+在 Orca 里叫“模型配置切换（非官方）”。在 Orca 右侧边栏里，批量切换**本机**和**多台 SSH 服务器**上 Claude Code 的模型配置（`~/.claude/settings.json` 与 `~/.claude.json` 里的 Base URL、模型、API Key）：模板管理、并行切换、变更预览、自动备份、一键回滚。
+
+> **非官方第三方工具。** 本插件与 Anthropic 无关，未获其认可或背书；Claude Code 是 Anthropic 的产品名称。
+> Unofficial third-party tool; not affiliated with or endorsed by Anthropic.
 
 这是独立版 ClaudeRemoteSwitch（一个 Windows 桌面程序）的 Orca 插件实现，两者互不影响；插件的配置和密钥由插件自己保管，可以从独立版一键导入。
 
@@ -11,15 +14,16 @@ Switch the Claude Code model configuration (`~/.claude/settings.json` and `~/.cl
 - **Templates**: name, Base URL, model, credential type, API key (kept in Orca's encrypted secret store) and the full settings JSON.
 - **Switch**: tick the nodes, preview what changes on each, run in parallel, cancel any time. Every write is backed up first and can be rolled back.
 - **Safe by default**: a node's own `hooks`, `statusLine` and `modelSettings` are never replaced unless you ask for it. API keys never appear in logs, in the UI or on a command line.
-- **Shows what each node is on now**: after a switch the list is read again, and templates that differ only by their key (two accounts at one provider) are told apart by a digest of the key on the node. The key itself never leaves the node.
+- **Shows what each node is on now**: the overview has a distribution bar (how the nodes split between templates) and a list grouped by template; after a switch the list is read again, and templates that differ only by their key (two accounts at one provider) are told apart by a digest of the key on the node. The key itself never leaves the node.
+- **Quick switch**: from a group or a single node in the overview, pick a template and go straight to the preview.
 - **Optional check**: after a switch, ask each provider with one tiny request whether the key and the model are accepted.
 - **Linked to Orca**: servers that have projects in Orca but are not nodes yet are offered as candidates.
 
 **Requirements**: Orca 1.4.291 or newer, on Windows (the only platform it has been tested on); passwordless SSH to the servers (`~/.ssh/config`, default keys or an agent); `python3` or `python` on each server.
 
-**Install**: `orca plugin install <owner>/<repo>`, and approve the access it lists. To try a local folder: `orca plugin dev load <dir>`. In Orca the plugin is called "Model Config Switch for Claude Code" and its panel "模型配置切换".
+**Install**: `orca plugin install <owner>/<repo>`, and approve the access it lists. To try a local folder: `orca plugin dev load <dir>`. In Orca the plugin is called "Unofficial Model Config Switch for Claude Code" and its panel "模型配置切换（非官方）".
 
-**Use**: open the panel from the status bar ("Claude 切换") or with `orca plugin open <plugin-key>`. Add nodes (or import them from the standalone app) under 节点 / 设置, create a template under 模板, then switch under 切换.
+**Use**: open the panel from the status bar ("模型配置切换") or with `orca plugin open <plugin-key>`. Add nodes (or import them from the standalone app) under 节点 / 设置, create a template under 模板, then switch under 切换.
 
 **What happens on a server**: the plugin pipes a small Python script over `ssh`; it backs up, merges and atomically writes the two files. Nothing is installed on the servers, and the plugin makes no other network connections.
 
@@ -36,18 +40,20 @@ The interface is in Chinese; the rest of this README is the Chinese documentatio
 
    也可以在 Orca 的 设置 → 插件 → Development folders… 里添加本目录。
 
-2. **打开面板**：点底部状态栏的 “Claude 切换”，或运行命令 `orca plugin open local.claude-switch`（发布版是 `<所有者>.claude-switch`）。
+2. **打开面板**：点底部状态栏的 “模型配置切换”，或运行命令 `orca plugin open local.claude-switch`（发布版是 `<所有者>.claude-switch`）。
 
 3. **导入现有配置**：设置 → 从 ClaudeRemoteSwitch 导入 → 检查现有配置 → 导入（可勾选“同时迁移 API Key”）。
 
-4. **切换**：切换 → 选模板、勾节点 → 切换到 … → 看一遍变更预览 → 确认切换。进度和每台的结果显示在下方，状态栏同步显示进度。
+4. **切换**：切换 → 选模板、勾节点 → 切换到 … → 看一遍变更预览 → 确认切换。进度和每台的结果显示在下方，状态栏同步显示进度。也可以在总览里点某一组或某一行的“切换 / ⚡”，选好模板后直接进入预览。
+
+键盘快捷键：`1`–`6` 切换页签，`/` 搜索，`R` 刷新，`?` 显示全部快捷键。
 
 ## 六个页签
 
 | 页签 | 内容 |
 | --- | --- |
-| 总览 | 每台节点当前用的模型、Base URL、凭据类型、密钥是否已批准。上方四块数字可以当筛选用，下方搜索框按节点、模型、模板过滤；点一行展开全部配置 |
-| 切换 | 选模板、勾节点（可“全选 / 清空 / 不在 X 上 / 在 X 上”）、选择下面三个选项；确认时先显示每台会变什么；可取消；下方是最近切换记录 |
+| 总览 | 顶部的“模型分布”一条分段条看出所有节点分别在哪 个模板上（点图例或某一段只看那一类）；四块数字可以当筛选用；搜索框按节点、模型、模板过滤。下方节点按所在模板分组，读取失败和无配置的排在最前；点一行展开全部配置（模型、Base URL、凭据类型、密钥是否已批准……）；组头的“切换”和每行的 ⚡ 可以直接选模板并进入变更预览 |
+| 切换 | 选模板、勾节点（可“全选 / 清空 / 不在 X 上 / 在 X 上”，已在所选模板上的节点标“已在此”）、选择下面四个选项；确认时先显示每台会变什么；可取消；下方是最近切换记录。切换进行时，底部按钮变成进度条和“取消” |
 | 节点 | 新增 / 编辑 / 删除节点，保存并测试；从 `~/.ssh/config` 或 Orca 自己的 SSH 主机批量添加 |
 | 模板 | 新建、编辑、另存、删除模板；常用字段与完整 settings JSON 双向同步；从节点导入；导出不含密钥的 JSON |
 | 备份 | 列出某台节点的时间戳备份，选一份恢复（恢复前会再备份一次当前文件） |
@@ -55,20 +61,21 @@ The interface is in Chinese; the rest of this README is the Chinese documentatio
 
 ### 列表里显示的是什么
 
-- 切换完成后，被切换的节点会自动重新读取，列表里就是它们现在的配置；顶部的“上次检测”也会跟着更新。
+- 切换完成后，被切换的节点会自动重新读取，列表里就是它们现在的配置（行会亮一下）；顶部的“上次检测”也会跟着更新。切换页以外的其他页签，底部会停靠一条任务栏显示进度和结果。
 - 节点名旁的标签是它正在使用的模板：Base URL、模型和密钥都对得上才算“在这个模板上”。只差模型或只差密钥时，标签会写明“（模型不同）”或“（密钥不同）”。
 - 两个模板只有密钥不同时（同一个供应商的两个账号），节点会返回密钥的摘要（单向哈希，无法还原），插件用它区分；密钥本身不离开节点，摘要也不会传到界面。
 - 显示的模型是实际生效的那个：配置里同时有 `ANTHROPIC_MODEL` 和 `model` 时，Claude Code 以前者为准。
 
-### 切换页的三个选项
+### 切换页的四个选项
 
 - **保留节点上的其他设置**（默认开）：只替换模型、Base URL、凭据等受管字段；关闭则用模板完整覆盖 `settings.json`。
 - **同时应用模板里的 hooks、statusLine、modelSettings**（默认关，模板里有这些时才出现）：默认不应用，节点保留自己的 hooks、状态栏和模型设置；勾选后模板里的这些会整块覆盖节点上的同名设置。变更预览里会写明"将覆盖"还是"不应用"。
 - **切换后验证配置可用**（默认关）：每台切换成功后，向供应商发一次最小请求，确认密钥和模型可用（消耗极少的额度）。验证不通过不会撤销切换，只在结果里标出。
+- **在 .claude.json 里批准新密钥、跳过引导**（默认关）：关闭时切换**不改写**节点的 `.claude.json`，Claude Code 第一次使用新密钥时按自己的流程询问；打开后切换会标记已完成引导，并把密钥末 20 位加入已批准列表，Claude Code 不再询问。变更预览里会写明 `.claude.json` 是"不修改"还是"将写入"。
 
 ## 和左侧项目栏的联动
 
-插件会找出**Orca 里有项目、但还不是节点**的服务器，在面板顶部显示“发现 N 台新服务器”，确认后才成为节点，“忽略”则以后不再提示。
+插件会找出**Orca 里有项目、但还不是节点**的服务器，在面板顶部显示“发现 N 台新服务器”（可折叠），确认后才成为节点，“忽略”则以后不再提示。
 
 - 左侧栏里那些远程项目放在配对的 Orca 服务器上，插件会逐台询问它们有哪些项目（`orca project setups --environment …`），所以新建的项目不需要在插件里再配置一遍。
 - 插件在三种时候检查：面板打开时、Orca 新建工作区时、每 2 分钟一次。
@@ -82,11 +89,11 @@ The interface is in Chinese; the rest of this README is the Chinese documentatio
 - **密钥**：存在 Orca 插件的加密密钥库（系统密钥库）里。切换时密钥只随脚本经 SSH 标准输入送到节点，不出现在命令行、日志或界面中；节点返回的结果、报错和插件日志都不含密钥。
 - **SSH**：沿用 `~/.ssh/config`、默认密钥和 ssh-agent；端口填 0、用户和私钥留空即完全按 SSH 配置。首次连接记录主机密钥（`accept-new`），之后密钥变化会被拒绝。不支持密码登录。
 
-### 写入规则（与独立版一致）
+### 写入规则
 
-- 写入前在同目录生成 `settings.json.<时间戳>.bak` 和 `.claude.json.<时间戳>.bak`。
+- 写入前在同目录生成 `settings.json.<时间戳>.bak`；只有打开“批准新密钥”选项、`.claude.json` 也会被写入时，才为它生成备份。
 - “保留其他设置”开启时，只清理并替换受管的 env 字段（`ANTHROPIC_BASE_URL`、两种凭据、各 `ANTHROPIC_DEFAULT_*_MODEL`、`CLAUDE_CODE_*` 等）和顶层的 `model`、`effortLevel`，其余原样保留（`hooks`、`statusLine`、`modelSettings` 见上面的选项）。
-- `.claude.json` 只合并 `hasCompletedOnboarding`、`penguinModeOrgEnabled` 和 `customApiKeyResponses`（按 Claude Code 的标准记录密钥末 20 位），项目历史等全部保留。
+- `.claude.json` 默认完全不动。只有打开“批准新密钥”选项时，才合并 `hasCompletedOnboarding`、`penguinModeOrgEnabled` 和 `customApiKeyResponses`（按 Claude Code 的标准记录密钥末 20 位），项目历史等全部保留。
 
 ### 相对独立版多做的那几件事
 
@@ -102,7 +109,8 @@ The interface is in Chinese; the rest of this README is the Chinese documentatio
 设置 → 从 ClaudeRemoteSwitch 导入：
 
 - 读取 `%APPDATA%\ClaudeRemoteSwitch\config.json` 的节点和模板（已有的同名项不覆盖）；
-- 勾选“同时迁移 API Key”时，用 Windows DPAPI 解密独立版的 `secrets.dpapi`，把密钥转存到插件的密钥库。解密只在本机、当前用户下进行，密钥不会显示在界面里。
+- “检查现有配置”只读 `config.json`，并看一眼密钥库文件是否存在，**不会解密它**。
+- 只有勾选“同时迁移 API Key”并点“导入”时，才用 Windows DPAPI 解密独立版的 `secrets.dpapi`，把密钥转存到插件的密钥库。解密只在本机、当前用户下进行，密钥不会显示在界面里，也不会写进配置。
 
 ## 面板
 
@@ -118,7 +126,7 @@ The interface is in Chinese; the rest of this README is the Chinese documentatio
 
 ```sh
 orca plugin validate .        # 校验清单
-orca plugin test .            # 83 个测试：Node 与 Python 两套实现逐项对照、SSH 传输、任务、导入、worker、面板状态与格式化
+orca plugin test .            # 89 个测试：Node 与 Python 两套实现逐项对照、SSH 传输、任务、导入、worker、面板状态与格式化
 npm run ui                    # 在无头 Edge 里点一遍所有页签并截图（.orca/shots/ui-*.png），用 tools/preview.mjs 的替身数据
 npm run preview               # 浏览器里打开面板（替身数据），不依赖 Orca
 orca plugin dev load .        # 加载为开发插件；之后保存文件即热重载
@@ -175,6 +183,24 @@ assets/icon.png           插件图标
 - 面板切到别的侧栏页签时会保持运行（`whenHidden: keep`），但 Orca 仍可能回收长时间隐藏的页面；未保存的表单内容会丢。
 
 ## 更新记录
+
+### 0.4.0
+
+按 Orca 社区插件目录的评审意见（issue #1）做了安全与列表策略的修改：
+
+- **非官方标识**：插件名改为 “Unofficial Model Config Switch for Claude Code”，描述、面板标题、命令、状态栏和 README 都写明这是非官方第三方工具，与 Anthropic 无关。
+- **SSH 参数注入**：主机和用户不允许以 `-` 开头，不允许含空格、控制字符或 `@`；`ssh` 命令在目标前加 `--`。保存节点和每次连接前都会检查。
+- **不再在预览时解密密钥库**：“检查现有配置”只看独立版密钥库文件是否存在；只有勾选“同时迁移 API Key”并点“导入”时才用 DPAPI 解密。界面上写明了这一点。
+- **不再默认绕过 Claude Code 的密钥批准**：切换默认不改写节点的 `.claude.json`，Claude Code 第一次使用新密钥时自己询问。新增开关“在 .claude.json 里批准新密钥、跳过引导”（默认关），变更预览里写明 `.claude.json` 是不修改还是将写入。
+
+界面重做：
+
+- 总览新增“模型分布”分段条与图例（点击筛选），节点按所在模板分组，读取失败与无配置的排在最前。
+- 组头“切换”与行内 ⚡：选模板后直接进入变更预览；取消则不留勾选。
+- 切换页：模板卡片两列；已在所选模板上的节点标“已在此”；任务开始后清空勾选；进行中底部按钮变为进度条与“取消”。
+- 切换页以外的页签底部新增任务停靠条（进度 / 结果，可关闭）；切换后被重读的节点会亮一下。
+- 提示消息不再遮住弹窗按钮；“发现的新服务器”可折叠；节点列表直接显示失败原因。
+- 键盘快捷键：`1`–`6`、`/`、`R`、`?`；统计数字滚动、页签切换与分布条的过渡动画。
 
 ### 0.3.2
 

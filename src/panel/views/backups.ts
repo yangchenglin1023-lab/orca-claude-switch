@@ -9,7 +9,7 @@ export function mountBackups(root: HTMLElement, store: Store): () => void {
   root.innerHTML = text(html`
     <div class="card">
       <div class="card-title">备份与恢复</div>
-      <div class="card-desc">每次写入 settings.json 和 .claude.json 之前，都会在同目录留一份带时间戳的备份。</div>
+      <div class="card-desc">每次写入 settings.json 之前，以及打开“批准新密钥”选项、写入 .claude.json 之前，都会在同目录留一份带时间戳的备份。</div>
       <div class="field">
         <label>节点</label>
         <select data-change="backups-node" data-ref="select"></select>

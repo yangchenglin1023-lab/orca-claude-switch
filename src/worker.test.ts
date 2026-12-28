@@ -90,6 +90,7 @@ function harness(over: Partial<WorkerDeps> = {}) {
   const store = memoryStore()
   const calls: { node: string; payload: Payload }[] = []
   const cliCalls: string[][] = []
+  const decrypted: string[] = []
   let stopped = false
   const run = async (node: Node, payload: Payload): Promise<unknown> => {
     calls.push({ node: node.name, payload })
@@ -117,7 +118,10 @@ function harness(over: Partial<WorkerDeps> = {}) {
     home: () => 'C:\\Users\\me',
     legacyDir: () => 'C:\\legacy',
     sshConfig: () => 'C:\\Users\\me\\.ssh\\config',
-    decryptSecrets: async () => ({ kimi: 'sk-legacy-key' }),
+    decryptSecrets: async (file) => {
+      decrypted.push(file)
+      return { kimi: 'sk-legacy-key' }
+    },
     sshAvailable: () => true,
     orcaCliAvailable: () => true,
     manifestId: () => 'claude-switch',
@@ -125,7 +129,7 @@ function harness(over: Partial<WorkerDeps> = {}) {
     newId: () => 'job-1',
     ...over
   }
-  return { deps, store, calls, cliCalls, stopped: () => stopped }
+  return { deps, store, calls, cliCalls, decrypted, stopped: () => stopped }
 }
 
 async function waitFor(condition: () => boolean, what: string): Promise<void> {
@@ -163,6 +167,12 @@ test('nodes are added, renamed and deleted, and validated', async () => {
   await assert.rejects(() => worker.request('cs.node.save', { node: NODE }), /重复/)
   await assert.rejects(() => worker.request('cs.node.save', { node: { ...NODE, name: '本机' } }), /内置节点/)
   await assert.rejects(() => worker.request('cs.node.save', { node: { ...NODE, name: 'b', host: '' } }), /名称和主机/)
+  // Nothing that ssh would read as an option, or as two arguments, is accepted.
+  await assert.rejects(() => worker.request('cs.node.save', { node: { ...NODE, name: 'b', host: '-oProxyCommand=calc' } }), /主机无效/)
+  await assert.rejects(() => worker.request('cs.node.save', { node: { ...NODE, name: 'b', user: 'a b' } }), /用户无效/)
+  const bulk = await worker.request('cs.node.addMany', { nodes: [{ ...NODE, name: 'evil', host: '-oProxyCommand=calc' }] })
+  assert.deepEqual(bulk.addedNodes, [])
+  assert.equal(bulk.skipped.length, 1)
   await assert.rejects(() => worker.request('cs.node.save', { node: { ...NODE, name: 'b' }, originalName: 'zzz' }), /没有这个节点/)
 
   const renamed = await worker.request('cs.node.save', { node: { ...NODE, name: 'b' }, originalName: 'a' })
@@ -265,9 +275,10 @@ test('a switch runs as a job the panel can follow, cancel and read back', async 
   assert.deepEqual(done.items.map((item) => item.state), ['done', 'done'])
   assert.equal(done.preserveRemote, false)
   assert.deepEqual(h.calls.map((call) => call.node), ['a', '本机'])
-  const applied = h.calls[0]!.payload as unknown as { settings: { env: Record<string, string> }; preserve_remote: boolean }
+  const applied = h.calls[0]!.payload as unknown as { settings: { env: Record<string, string> }; preserve_remote: boolean; approve_claude_json: boolean }
   assert.equal(applied.settings.env.ANTHROPIC_API_KEY, 'sk-1')
   assert.equal(applied.preserve_remote, false)
+  assert.equal(applied.approve_claude_json, false)
   assert.equal(worker.host.callsOf('notifications.show').length, 1)
   assert.ok(worker.posts.filter((post) => post.event === 'cs.job.updated').length >= 2)
   assert.equal((await worker.request('cs.job.get', { jobId: 'nope' })).job, null)
@@ -296,7 +307,7 @@ test('backups are listed and restored through the node', async () => {
   await worker.deactivate()
 })
 
-test('the standalone app can be previewed and imported, with or without its keys', async () => {
+test('the standalone app can be previewed without touching its key store, and imported with or without its keys', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'claude-switch-legacy-'))
   try {
     await writeFile(
@@ -308,18 +319,22 @@ test('the standalone app can be previewed and imported, with or without its keys
       }),
       'utf8'
     )
+    await writeFile(path.join(dir, 'secrets.dpapi'), JSON.stringify({ data: 'AAAA' }), 'utf8')
     const h = harness({ legacyDir: () => dir })
     const worker = await mount(h.deps)
     const preview = await worker.request('cs.import.legacy.preview')
     assert.equal(preview.found, true)
     assert.deepEqual(preview.nodes, ['build-box'])
     assert.deepEqual(preview.profiles, [{ name: 'kimi', baseUrl: 'https://k', model: 'k', hasSecret: false }])
-    assert.equal(preview.secrets, 1)
+    assert.equal(preview.keyStore, true)
+    // The preview only looks at the file's name: the key store was not decrypted.
+    assert.deepEqual(h.decrypted, [])
 
     const imported = await worker.request('cs.import.legacy', { withSecrets: false })
     assert.deepEqual(imported.addedNodes, ['build-box'])
     assert.deepEqual(imported.addedProfiles, ['kimi'])
     assert.equal(imported.secrets, 0)
+    assert.deepEqual(h.decrypted, [])
     assert.deepEqual(imported.state.nodes[0], {
       name: 'build-box',
       host: '10.0.0.18',
@@ -330,18 +345,21 @@ test('the standalone app can be previewed and imported, with or without its keys
     })
     assert.equal(imported.state.profiles[0]!.hasSecret, false)
 
-    // Importing again adds nothing and overwrites nothing.
+    // Importing again adds nothing and overwrites nothing. Only now, with the keys asked
+    // for, is the key store decrypted.
     const again = await worker.request('cs.import.legacy', { withSecrets: true })
     assert.deepEqual(again.addedNodes, [])
     assert.deepEqual(again.addedProfiles, [])
     assert.equal(again.skipped.length, 2)
     assert.equal(again.secrets, 1)
+    assert.equal(h.decrypted.length, 1)
     assert.deepEqual(h.store.peek().secrets, { kimi: 'sk-legacy-key' })
 
     const missing = harness({ legacyDir: () => path.join(dir, 'nowhere') })
     const other = await mount(missing.deps)
     const none = await other.request('cs.import.legacy.preview')
     assert.equal(none.found, false)
+    assert.equal(none.keyStore, false)
     await assert.rejects(() => other.request('cs.import.legacy', { withSecrets: false }), /没有找到/)
     await other.deactivate()
     await worker.deactivate()
@@ -475,11 +493,15 @@ test('a switch can be previewed, and finished switches are kept as history', asy
     { label: '上下文', from: '—', to: '—', changed: false }
   ])
   assert.equal(preview.items[0]!.overwrite, false)
+  // .claude.json is left alone unless the preview is asked about approving the key.
+  assert.equal(preview.items[0]!.claudeJson, 'untouched')
+  const approving = await worker.request('cs.switch.preview', { names: ['a'], profile: 'kimi', approveKey: true })
+  assert.equal(approving.items[0]!.claudeJson, 'approve')
   // The template has nothing beyond env, model and effortLevel, so no section is at stake.
   assert.deepEqual(preview.items[0]!.overwritten, [])
   assert.deepEqual(preview.items[0]!.kept, [])
   // A preview only reads: no node is written.
-  assert.deepEqual(h.calls.map((call) => call.payload.action), ['show', 'show'])
+  assert.deepEqual(h.calls.map((call) => call.payload.action), ['show', 'show', 'show'])
   await assert.rejects(() => worker.request('cs.switch.preview', { names: ['a'], profile: 'nope' }), /没有这个模板/)
 
   const overwrite = await worker.request('cs.switch.preview', { names: ['a'], profile: 'kimi', preserveRemote: false })

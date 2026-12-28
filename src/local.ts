@@ -287,9 +287,12 @@ export async function localApply(payload: ApplyPayload): Promise<RawApply> {
   if (!isPlainObject(incoming) || !isPlainObject(incoming.env)) throw new Error('模板 settings/env 格式无效')
   await mkdir(path.dirname(paths.settings), { recursive: true })
   const current = await loadJson(paths.settings)
-  // Read .claude.json before anything is written: an unreadable one must not leave
-  // settings.json switched on its own.
-  const claudeJson = await loadJson(paths.claudeJson)
+  // .claude.json is Claude Code's own file: its onboarding flag and its record of approved
+  // API keys are its consent. It is written only when the person asked for that; otherwise
+  // it is not even read, and Claude Code asks about a new key itself. When it is going to be
+  // written it is read first: an unreadable one must not leave settings.json switched alone.
+  const approve = payload.approve_claude_json === true
+  const claudeJson = approve ? await loadJson(paths.claudeJson) : null
   let settings: Record<string, JsonValue>
   if (payload.preserve_remote) {
     settings = current
@@ -308,48 +311,54 @@ export async function localApply(payload: ApplyPayload): Promise<RawApply> {
     settings = structuredClone(incoming)
   }
 
-  claudeJson.penguinModeOrgEnabled = true
-  claudeJson.hasCompletedOnboarding = true
-  // Claude Code asks for approval before using an env-provided API key. Its standard approval
-  // record is the last 20 characters, not the full secret.
-  const env = isPlainObject(settings.env) ? settings.env : {}
-  const apiKey = typeof env.ANTHROPIC_API_KEY === 'string' ? env.ANTHROPIC_API_KEY : ''
-  if (apiKey) {
-    let responses = claudeJson.customApiKeyResponses
-    if (!isPlainObject(responses)) {
-      responses = {}
-      claudeJson.customApiKeyResponses = responses
+  if (claudeJson) {
+    claudeJson.penguinModeOrgEnabled = true
+    claudeJson.hasCompletedOnboarding = true
+    // Claude Code asks for approval before using an env-provided API key. Its standard approval
+    // record is the last 20 characters, not the full secret.
+    const approvedEnv = isPlainObject(settings.env) ? settings.env : {}
+    const apiKey = typeof approvedEnv.ANTHROPIC_API_KEY === 'string' ? approvedEnv.ANTHROPIC_API_KEY : ''
+    if (apiKey) {
+      let responses = claudeJson.customApiKeyResponses
+      if (!isPlainObject(responses)) {
+        responses = {}
+        claudeJson.customApiKeyResponses = responses
+      }
+      const approved = responses.approved ?? []
+      const rejected = responses.rejected ?? []
+      if (!Array.isArray(approved) || !Array.isArray(rejected)) {
+        throw new Error('.claude.json 的 customApiKeyResponses 格式无效')
+      }
+      const suffix = apiKey.slice(-20)
+      if (!approved.includes(suffix)) approved.push(suffix)
+      responses.approved = approved
+      responses.rejected = rejected.filter((item) => item !== suffix)
     }
-    const approved = responses.approved ?? []
-    const rejected = responses.rejected ?? []
-    if (!Array.isArray(approved) || !Array.isArray(rejected)) {
-      throw new Error('.claude.json 的 customApiKeyResponses 格式无效')
-    }
-    const suffix = apiKey.slice(-20)
-    if (!approved.includes(suffix)) approved.push(suffix)
-    responses.approved = approved
-    responses.rejected = rejected.filter((item) => item !== suffix)
   }
 
   const stamp = stampNow()
   const settingsBackup = await backup(paths.settings, stamp)
   await writeJson(paths.settings, settings)
 
-  const claudeJsonBackup = await backup(paths.claudeJson, stamp)
-  try {
-    await writeJson(paths.claudeJson, claudeJson)
-  } catch (error) {
-    // settings.json is already switched: put it back, so a failed switch leaves nothing
-    // half-applied. The backup stays, as it would after any switch.
+  let claudeJsonBackup: string | null = null
+  if (claudeJson) {
+    claudeJsonBackup = await backup(paths.claudeJson, stamp)
     try {
-      if (settingsBackup) await copyFile(settingsBackup, paths.settings)
-      else if (await exists(paths.settings)) await unlink(paths.settings)
-    } catch {
-      // The original failure is the one worth reporting; the backup is still on disk.
+      await writeJson(paths.claudeJson, claudeJson)
+    } catch (error) {
+      // settings.json is already switched: put it back, so a failed switch leaves nothing
+      // half-applied. The backup stays, as it would after any switch.
+      try {
+        if (settingsBackup) await copyFile(settingsBackup, paths.settings)
+        else if (await exists(paths.settings)) await unlink(paths.settings)
+      } catch {
+        // The original failure is the one worth reporting; the backup is still on disk.
+      }
+      throw error
     }
-    throw error
   }
 
+  const env = isPlainObject(settings.env) ? settings.env : {}
   return {
     path: paths.settings,
     base_url: scalar(env.ANTHROPIC_BASE_URL),

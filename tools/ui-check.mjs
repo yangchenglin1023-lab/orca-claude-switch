@@ -138,6 +138,11 @@ const type = async (selector, value) => {
   if (!ok) throw new Error(`nothing to type in: ${selector}`)
   await sleep(80)
 }
+/** A key pressed with nothing focused: the page itself receives it. */
+const press = async (key) => {
+  await js(`(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); window.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true })); return true })()`)
+  await sleep(160)
+}
 const waitFor = async (expression, what, timeout = 15_000) => {
   const started = Date.now()
   while (Date.now() - started < timeout) {
@@ -166,6 +171,10 @@ try {
   check((await count('.node-row')) === 6, 'overview lists the six nodes')
   check((await count('.candidates .candidate')) === 2, 'two servers with projects are offered as candidates')
   check((await count('.tab')) === 6, 'six tabs')
+  check((await count('.seg')) === 3, 'the distribution bar has a part for each template in use, and one for the node without a config')
+  check((await count('.legend-chip')) === 5, 'the legend names the four templates and the node without a config')
+  check((await count('.group')) === 3, 'the nodes are grouped by what they are on')
+  await sleep(600)
   await shot('01-overview')
 
   await clickText('.tile', '无配置')
@@ -173,12 +182,50 @@ try {
   await clickText('.tile', '无配置')
   check((await count('.node-row')) === 6, 'the tile again shows everything')
 
+  await clickText('.legend-chip', 'glm')
+  check((await count('.node-row')) === 2, 'a legend chip leaves the nodes on that template')
+  check(await exists('.legend-chip.is-on'), 'the chip that filters is marked')
+  await clickText('.legend-chip', 'glm')
+  check((await count('.node-row')) === 6, 'the chip again shows everything')
+
+  await clickText('.legend-chip', 'kimi')
+  check(await exists('[data-act="switch-rest"]'), 'a template nobody is on offers to switch the rest to it')
+  await click('[data-act="switch-rest"]')
+  check((await js(`document.querySelector('.tab.is-active').textContent.trim()`)) === '切换', '"the rest" opens the switch tab')
+  check((await count('.pick.is-checked')) === 6, 'every node that is not on it is ticked')
+  await clickText('.tab', '总览')
+  await clickText('.legend-chip', 'kimi')
+  check((await count('.node-row')) === 6, 'the chip shows every node again')
+  await sleep(300)
+
+  // A group, and a single node, can be switched straight from the overview.
+  await click('.group-head [data-act="quick-open"]')
+  check((await count('.quick-item')) === 4, 'a group opens the template chooser')
+  await clickText('.quick-item', 'kimi')
+  await waitFor(`document.querySelectorAll('.modal .diff').length === 1`, 'the preview of the node without a config')
+  check((await count('.pick.is-checked')) === 0, 'a chooser that was cancelled ticks nothing')
+  await click('[data-act="close-confirm"]')
+  await click('.node-row .quick-btn')
+  check(await exists('.node-row.is-expanded .node-detail .quick'), 'a node opens the chooser in its row')
+  await sleep(400)
+  await shot('02c-quick')
+  await click('.node-row.is-expanded [data-act="quick-close"]')
+  check(await exists('.node-row.is-expanded .kv'), 'closing the chooser shows the node again')
+
+  // The list of found servers folds away, and unfolds again.
+  await click('.candidates-head')
+  check(!(await exists('.candidates .fold.is-open')), 'the found servers can be folded away')
+  await sleep(300)
+  check((await js(`Math.round(document.querySelector('.candidates .fold').getBoundingClientRect().height)`)) === 0, 'and are out of sight when folded')
+  await click('.candidates-head')
+  check(await exists('.candidates .fold.is-open'), 'and unfolded again')
+
   await type('[data-input="query"]', 'glm')
   check((await count('.node-row')) === 2, 'searching "glm" leaves the two nodes on GLM')
   await type('[data-input="query"]', '')
   check((await count('.node-row')) === 6, 'clearing the search shows every node')
 
-  await click('.node-row .node-head')
+  await clickText('.node-row .node-head', 'erp-box')
   check(await exists('.node-row.is-expanded .kv'), 'a node opens to show its whole config')
   await sleep(400)
   await shot('02-detail')
@@ -216,6 +263,7 @@ try {
   check(await exists('[data-act="toggle-apply-protected"]'), 'a template with hooks offers the choice to apply them')
   await click('[data-act="toggle-verify"]')
   check((await js(`document.querySelector('[data-act="toggle-verify"]').getAttribute('aria-checked')`)) === 'true', 'the check after switching can be turned on')
+  check((await js(`document.querySelector('[data-act="toggle-approve-key"]').getAttribute('aria-checked')`)) === 'false', 'approving the key in .claude.json is off by default')
   await sleep(300)
   await shot('03-switch')
 
@@ -223,15 +271,28 @@ try {
   await waitFor(`document.querySelectorAll('.modal .diff').length === 2`, 'the preview of both nodes')
   check((await count('.diff-row.is-changed')) > 0, 'the preview marks what changes')
   check(await js(`[...document.querySelectorAll('.diff-more')].some((el) => el.textContent.includes('hooks') && el.textContent.includes('不应用'))`), 'the preview says the template\'s hooks are not applied')
+  check(await js(`[...document.querySelectorAll('.diff-more')].some((el) => el.textContent.includes('.claude.json 不修改'))`), 'the preview says .claude.json is left alone')
   await sleep(300)
   await shot('04-confirm')
   await click('[data-act="start-switch"]')
+  check((await count('.pick.is-checked')) === 0, 'the job takes the selection with it')
   // One node fails the provider check, so the job ends as a warning rather than a clean success.
   await waitFor(`!!document.querySelector('.job:not(.is-running)')`, 'the switch to finish')
   check((await count('.job-item.is-done')) === 2, 'both nodes report success')
   check(await js(`[...document.querySelectorAll('.job-item')].some((el) => el.textContent.includes('已验证可用'))`), 'a node that passed the check says so')
   check(await js(`[...document.querySelectorAll('.job-item')].some((el) => el.textContent.includes('未通过验证'))`), 'a node that failed the check says so')
-  check(await exists('.banner.is-warning'), 'the outcome is explained, with the failed check')
+  check(await exists('.job.is-failed'), 'the outcome is explained, with the failed check')
+  check(!(await exists('.dock.is-shown')), 'the switch tab shows the job itself, not the dock')
+  // On another tab the dock says how it ended, and the nodes it read again glow.
+  await clickText('.tab', '总览')
+  await waitFor(`document.querySelectorAll('.node-row.is-fresh').length === 2`, 'the two switched nodes to glow')
+  check(await exists('.dock.is-shown.is-failed'), 'the dock says how the job ended')
+  check(await js(`document.querySelector('.dock-text b').textContent.includes('glm')`), 'the dock names the template')
+  await sleep(500)
+  await shot('05a-dock')
+  await click('[data-act="dismiss-dock"]')
+  check(!(await exists('.dock.is-shown')), 'the dock can be closed')
+  await clickText('.tab', '切换')
   await click('[data-act="toggle-verify"]')
   // The switched nodes are read again before the header dates them.
   await waitFor(`document.querySelector('.brand-sub')?.textContent.includes('刚刚')`, 'the header to say the readings are fresh after the switch')
@@ -240,10 +301,14 @@ try {
   await clickText('.tpl-card', 'glm-spare')
   await clickText('.chip', '清空')
   await clickText('.pick', 'after-sales-box')
+  await click('[data-act="toggle-approve-key"]')
   await click('[data-act="open-confirm"]')
   await waitFor(`!!document.querySelector('.modal [data-act="start-switch"]:not([disabled])')`, 'the preview of the node')
+  check(await js(`[...document.querySelectorAll('.diff-more')].some((el) => el.textContent.includes('标记已完成引导'))`), 'asked for, the preview says .claude.json will be written')
   await click('[data-act="start-switch"]')
-  await waitFor(`document.querySelector('.banner-title')?.textContent.includes('glm-spare')`, 'the switch to the look-alike template to finish')
+  await waitFor(`document.querySelector('.job-title')?.textContent.includes('glm-spare')`, 'the switch to the look-alike template to finish')
+  await click('[data-act="toggle-approve-key"]')
+  check((await js(`document.querySelector('[data-act="toggle-approve-key"]').getAttribute('aria-checked')`)) === 'false', 'and the choice can be turned off again')
   await waitFor(
     `[...document.querySelectorAll('.pick')].find((el) => el.textContent.includes('after-sales-box'))?.textContent.includes('glm-spare')`,
     'the node to be shown on the template it was switched to'
@@ -356,6 +421,7 @@ try {
   await waitFor(`!document.querySelector('[data-act="check-legacy"]').disabled`, 'the settings tab to be idle')
   await click('[data-act="check-legacy"]')
   await waitFor(`!!document.querySelector('[data-act="import-legacy"]')`, 'the standalone app to be found')
+  check(!(await exists('[data-act="toggle-with-secrets"]')), 'without a key store file there is nothing to migrate keys from')
   const keep = await js(`document.querySelector('[data-act="toggle-option-preserve"]').getAttribute('aria-checked')`)
   await click('[data-act="toggle-option-preserve"]')
   await sleep(600)
@@ -378,6 +444,33 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 760, deviceScaleFactor: 2, mobile: false })
   await sleep(400)
   await shot('11-narrow')
+  await send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 2, mobile: false })
+
+  // ---- keys, with nothing focused ----------------------------------------------------------
+  await press('2')
+  check((await js(`document.querySelector('.tab.is-active').textContent.trim()`)) === '切换', 'a digit opens the tab it stands for')
+  await press('1')
+  check((await js(`document.querySelector('.tab.is-active').textContent.trim()`)) === '总览', 'and another digit goes back')
+  await press('?')
+  check(await exists('.help'), '? opens the list of shortcuts')
+  await press('?')
+  check(!(await exists('.help')), 'and closes it')
+  await press('/')
+  check(await js(`document.activeElement === document.querySelector('[data-input="query"]')`), '/ puts the cursor in the search box')
+  await press('1')
+  check((await js(`document.querySelector('.tab.is-active').textContent.trim()`)) === '总览', 'a digit typed in a field switches nothing')
+
+  // A toast sits under a modal, never over its buttons.
+  await clickText('.tab', '切换')
+  await clickText('.chip', '全选')
+  await click('[data-act="open-confirm"]')
+  await waitFor(`!!document.querySelector('.modal .diff')`, 'the preview of every node')
+  check(
+    await js(`Number(getComputedStyle(document.querySelector('.toasts')).zIndex) < Number(getComputedStyle(document.querySelector('.modal-backdrop')).zIndex)`),
+    'toasts are layered under a modal'
+  )
+  await press('Escape')
+  check(!(await exists('.modal')), 'Escape closes the modal')
 
   // The open tab is remembered when the panel is opened again.
   await clickText('.tab', '节点')

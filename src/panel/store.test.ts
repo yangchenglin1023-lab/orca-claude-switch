@@ -110,8 +110,9 @@ test('a finished job is explained, and the nodes it switched are read again', as
   h.emit('cs.job.updated', { job: JOB(false) })
   assert.equal(h.store.S.job?.finishedAt, undefined)
   h.emit('cs.job.updated', { job: JOB(true) })
-  assert.equal(h.store.S.banner?.tone, 'success')
-  assert.match(h.store.S.banner?.title ?? '', /已切换到 kimi/)
+  assert.equal(h.store.S.outcome?.tone, 'success')
+  assert.equal(h.store.S.outcome?.jobId, 'job-1')
+  assert.match(h.store.S.outcome?.title ?? '', /已切换到 kimi/)
   // Once, not on every later post of the same job.
   h.emit('cs.job.updated', { job: JOB(true) })
   assert.equal(h.of('cs.status.refresh').length, before + 1)
@@ -125,8 +126,8 @@ test('a failed job is reported as a warning, not as success', async () => {
   await h.store.init()
   const failed: Job = { ...JOB(true), items: [{ name: 'build-box', state: 'failed', error: '连接被拒绝' }] }
   h.emit('cs.job.updated', { job: failed })
-  assert.equal(h.store.S.banner?.tone, 'warning')
-  assert.match(h.store.S.banner?.title ?? '', /0\/1 台成功/)
+  assert.equal(h.store.S.outcome?.tone, 'warning')
+  assert.match(h.store.S.outcome?.title ?? '', /0\/1 台成功/)
   h.store.dispose()
 })
 
@@ -141,29 +142,84 @@ test('a switch is previewed, started and can be cancelled', async () => {
   h.store.toggleNode('本机', true)
   h.store.toggleNode('本机', false)
   await h.store.openConfirm()
-  assert.deepEqual(h.of('cs.switch.preview'), [{ names: ['build-box'], profile: 'glm', preserveRemote: true, applyProtected: false }])
+  assert.deepEqual(h.of('cs.switch.preview'), [{ names: ['build-box'], profile: 'glm', preserveRemote: true, applyProtected: false, approveKey: false }])
   assert.equal(h.store.S.confirm, true)
   assert.equal(h.store.S.preview?.length, 1)
   await h.store.startSwitch()
-  assert.deepEqual(h.of('cs.switch.start'), [{ names: ['build-box'], profile: 'glm', preserveRemote: true, applyProtected: false, verify: false }])
+  assert.deepEqual(h.of('cs.switch.start'), [
+    { names: ['build-box'], profile: 'glm', preserveRemote: true, applyProtected: false, verify: false, approveKey: false }
+  ])
   assert.equal(h.store.S.confirm, false)
   assert.equal(h.store.S.job?.id, 'job-1')
+  // The job took the selection: the next switch starts from a clean list.
+  assert.deepEqual(h.store.S.selected, [])
   await h.store.cancelJob()
   assert.deepEqual(h.of('cs.job.cancel'), [{ jobId: 'job-1' }])
 
-  // The two extra choices go with the next switch.
+  // The three extra choices go with the next switch.
+  h.store.toggleNode('build-box', true)
   h.store.setApplyProtected(true)
   h.store.setVerify(true)
+  h.store.setApproveKey(true)
   await h.store.openConfirm()
-  assert.deepEqual(h.of('cs.switch.preview').at(-1), { names: ['build-box'], profile: 'glm', preserveRemote: true, applyProtected: true })
+  assert.deepEqual(h.of('cs.switch.preview').at(-1), {
+    names: ['build-box'],
+    profile: 'glm',
+    preserveRemote: true,
+    applyProtected: true,
+    approveKey: true
+  })
   await h.store.startSwitch()
   assert.deepEqual(h.of('cs.switch.start').at(-1), {
     names: ['build-box'],
     profile: 'glm',
     preserveRemote: true,
     applyProtected: true,
-    verify: true
+    verify: true,
+    approveKey: true
   })
+  h.store.dispose()
+})
+
+test('a quick switch goes straight to the preview of the nodes it was opened for', async () => {
+  const h = harness({
+    'cs.switch.preview': () => ({ items: [{ name: 'build-box', ok: true, rows: [], removed: [], added: [], overwrite: false }] })
+  })
+  await h.store.init()
+  h.store.openQuick(['build-box'])
+  assert.deepEqual(h.store.S.quick?.names, ['build-box'])
+  assert.equal(h.store.S.quick?.group, false)
+  // One node: its row opens to show the chooser, and closing the row closes the chooser.
+  assert.equal(h.store.S.expanded, 'build-box')
+  h.store.toggleExpanded('build-box')
+  assert.equal(h.store.S.quick === null, true)
+  h.store.openQuick(['build-box', '本机'], true)
+  assert.equal(h.store.S.quick?.group, true)
+  assert.equal(h.store.S.expanded, null)
+
+  h.store.openQuick(['build-box'])
+  await h.store.quickSwitch('glm')
+  assert.equal(h.store.S.quick, null)
+  assert.equal(h.store.S.profile, 'glm')
+  assert.deepEqual(h.store.S.selected, ['build-box'])
+  assert.equal(h.store.S.confirm, true)
+  assert.deepEqual(h.of('cs.switch.preview').at(-1), {
+    names: ['build-box'],
+    profile: 'glm',
+    preserveRemote: true,
+    applyProtected: false,
+    approveKey: false
+  })
+  // A quick switch that is not confirmed leaves nothing ticked.
+  h.store.closeConfirm()
+  assert.equal(h.store.S.confirm, false)
+  assert.deepEqual(h.store.S.selected, [])
+
+  // "The rest": every node that is not on the template yet, ticked on the switch tab.
+  h.store.switchRest('kimi')
+  assert.equal(h.store.S.tab, 'switch')
+  assert.equal(h.store.S.profile, 'kimi')
+  assert.deepEqual(h.store.S.selected, ['本机', 'build-box'])
   h.store.dispose()
 })
 
@@ -172,11 +228,11 @@ test('a switch that was written but did not pass the check is a warning, not a s
   await h.store.init()
   const job: Job = { ...JOB(true), items: [{ name: 'build-box', state: 'done', verify: { ok: false, status: 401, detail: 'invalid api key' } }] }
   h.emit('cs.job.updated', { job })
-  assert.equal(h.store.S.banner?.tone, 'warning')
-  assert.match(h.store.S.banner?.title ?? '', /1 台未通过验证/)
+  assert.equal(h.store.S.outcome?.tone, 'warning')
+  assert.match(h.store.S.outcome?.title ?? '', /1 台未通过验证/)
   const fine: Job = { ...JOB(true), items: [{ name: 'build-box', state: 'done', verify: { ok: true, status: 200 } }] }
   h.emit('cs.job.updated', { job: { ...fine, id: 'job-2' } })
-  assert.equal(h.store.S.banner?.tone, 'success')
+  assert.equal(h.store.S.outcome?.tone, 'success')
   h.store.dispose()
 })
 

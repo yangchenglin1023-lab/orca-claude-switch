@@ -86,7 +86,7 @@ test('show reports a config without ever returning the key', async () => {
   }
 })
 
-test('apply keeps unrelated settings, replaces the managed ones, and approves the key', async () => {
+test('apply keeps unrelated settings, replaces the managed ones, and leaves .claude.json alone', async () => {
   const root = await freshHome()
   try {
     await seed(root, OLD.settings, OLD.claudeJson)
@@ -94,7 +94,8 @@ test('apply keeps unrelated settings, replaces the managed ones, and approves th
     assert.equal(result.base_url, 'https://new.example.com/api')
     assert.equal(result.model, 'new')
     assert.ok(result.settings_backup?.endsWith('.bak'))
-    assert.ok(result.claude_json_backup?.endsWith('.bak'))
+    // .claude.json is not written, so it has no backup.
+    assert.equal(result.claude_json_backup, null)
 
     const settings = await readJson(path.join(root, '.claude', 'settings.json'))
     assert.deepEqual(settings, {
@@ -110,6 +111,27 @@ test('apply keeps unrelated settings, replaces the managed ones, and approves th
       effortLevel: 'high',
       hooks: TEMPLATE.hooks
     })
+    // Claude Code's own file is untouched: its onboarding flag and its record of approved
+    // keys are its consent, and it asks about the new key itself.
+    assert.deepEqual(await readJson(path.join(root, '.claude.json')), OLD.claudeJson)
+    assert.deepEqual((await readdir(root)).filter((name) => name.endsWith('.bak')), [])
+    const shown = await localShow(root)
+    assert.equal(shown.api_key_approved, false)
+    assert.equal(shown.api_key_rejected, true)
+    assert.equal(shown.onboarding, false)
+    assert.equal(shown.effort_level, 'high')
+    assert.equal(shown.hooks_present, true)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('apply approves the key and marks onboarding done only when asked', async () => {
+  const root = await freshHome()
+  try {
+    await seed(root, OLD.settings, OLD.claudeJson)
+    const result = await localApply({ action: 'apply', root, settings: TEMPLATE, preserve_remote: true, approve_claude_json: true })
+    assert.ok(result.claude_json_backup?.endsWith('.bak'))
     const claudeJson = await readJson(path.join(root, '.claude.json'))
     assert.deepEqual(claudeJson, {
       projects: { '/work': { history: [1, 2] } },
@@ -122,8 +144,6 @@ test('apply keeps unrelated settings, replaces the managed ones, and approves th
     assert.equal(shown.api_key_approved, true)
     assert.equal(shown.api_key_rejected, false)
     assert.equal(shown.onboarding, true)
-    assert.equal(shown.effort_level, 'high')
-    assert.equal(shown.hooks_present, true)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -172,11 +192,11 @@ test('a switch leaves the sections it is told to leave alone', async () => {
 test('a failed switch leaves nothing half-applied', async () => {
   const root = await freshHome()
   try {
-    // An unreadable .claude.json is found before settings.json is written.
+    // When .claude.json is going to be written, an unreadable one is found before settings.json is.
     await seed(root, OLD.settings, OLD.claudeJson)
     await writeFile(path.join(root, '.claude.json'), '{ not json', 'utf8')
     await assert.rejects(
-      () => localApply({ action: 'apply', root, settings: TEMPLATE, preserve_remote: true }),
+      () => localApply({ action: 'apply', root, settings: TEMPLATE, preserve_remote: true, approve_claude_json: true }),
       /不是有效的 JSON/
     )
     assert.deepEqual(await readJson(path.join(root, '.claude', 'settings.json')), OLD.settings)
@@ -185,10 +205,16 @@ test('a failed switch leaves nothing half-applied', async () => {
     // A .claude.json whose key-approval record is the wrong shape is refused the same way.
     await writeFile(path.join(root, '.claude.json'), JSON.stringify({ customApiKeyResponses: { approved: 'no' } }), 'utf8')
     await assert.rejects(
-      () => localApply({ action: 'apply', root, settings: TEMPLATE, preserve_remote: true }),
+      () => localApply({ action: 'apply', root, settings: TEMPLATE, preserve_remote: true, approve_claude_json: true }),
       /customApiKeyResponses/
     )
     assert.deepEqual(await readJson(path.join(root, '.claude', 'settings.json')), OLD.settings)
+
+    // Without the approval the file is not read at all: a broken one does not block a switch.
+    await writeFile(path.join(root, '.claude.json'), '{ not json', 'utf8')
+    const plain = await localApply({ action: 'apply', root, settings: TEMPLATE, preserve_remote: true })
+    assert.equal(plain.claude_json_backup, null)
+    assert.equal((await readJson(path.join(root, '.claude', 'settings.json'))).model, 'new')
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -198,8 +224,8 @@ test('every write is backed up first, and restore rolls it back', async () => {
   const root = await freshHome()
   try {
     await seed(root, OLD.settings, OLD.claudeJson)
-    const first = await localApply({ action: 'apply', root, settings: TEMPLATE, preserve_remote: true })
-    const second = await localApply({ action: 'apply', root, settings: { ...TEMPLATE, model: 'newer' }, preserve_remote: true })
+    const first = await localApply({ action: 'apply', root, settings: TEMPLATE, preserve_remote: true, approve_claude_json: true })
+    const second = await localApply({ action: 'apply', root, settings: { ...TEMPLATE, model: 'newer' }, preserve_remote: true, approve_claude_json: true })
 
     const listed = await localListBackups(root)
     assert.equal(listed.backups.length, 4)
@@ -229,7 +255,7 @@ test('restore takes only backups of the file it is asked to restore', async () =
   const root = await freshHome()
   try {
     await seed(root, OLD.settings, OLD.claudeJson)
-    const applied = await localApply({ action: 'apply', root, settings: TEMPLATE, preserve_remote: true })
+    const applied = await localApply({ action: 'apply', root, settings: TEMPLATE, preserve_remote: true, approve_claude_json: true })
     const settingsBackup = path.basename(applied.settings_backup!)
     const attempt = (settingsBackup?: string, claudeJsonBackup?: string): Promise<unknown> =>
       localRestore({ action: 'restore', root, settings_backup: settingsBackup, claude_json_backup: claudeJsonBackup })
@@ -371,10 +397,18 @@ async function scenario(run: (payload: Payload) => Promise<unknown>, root: strin
   await step({ action: 'show', root })
   await seed(root, OLD.settings, OLD.claudeJson)
   await step({ action: 'show', root })
-  const applied = await step({ action: 'apply', root, settings: TEMPLATE, preserve_remote: true })
+  // The default switch writes settings.json only; .claude.json is left as it was.
+  await step({ action: 'apply', root, settings: TEMPLATE, preserve_remote: true })
   await step({ action: 'show', root })
   await step({ action: 'list_backups', root })
-  const overwritten = await step({ action: 'apply', root, settings: { env: { ANTHROPIC_BASE_URL: 'https://other' }, model: 'o' }, preserve_remote: false })
+  // Asked for: .claude.json is written too, so both files have a backup to restore.
+  const overwritten = await step({
+    action: 'apply',
+    root,
+    settings: { env: { ANTHROPIC_BASE_URL: 'https://other' }, model: 'o' },
+    preserve_remote: false,
+    approve_claude_json: true
+  })
   await step({ action: 'show', root })
   await step({
     action: 'restore',

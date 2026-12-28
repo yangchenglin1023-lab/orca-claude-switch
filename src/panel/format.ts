@@ -51,10 +51,24 @@ export function templateLine(status: NodeStatus | undefined): { text: string; to
   return { text: status.matchedProfile, tone: 'success', exact: true }
 }
 
+/**
+ * The reason on its own. An SSH failure starts with a line that only announces itself
+ * ("SSH 执行失败（退出码 255）：") and puts the reason on the next line; showing the first line
+ * alone says that something failed without saying what.
+ */
+export function errorLine(text: string): string {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  if (lines.length > 1 && /[：:]\s*$/.test(lines[0]!)) return lines[1]!
+  return lines[0] ?? ''
+}
+
 /** One line under a node's name. */
 export function statusLine(status: NodeStatus | undefined, refreshing = false): string {
   if (!status) return refreshing ? '正在读取…' : '尚未检测'
-  if (!status.ok) return firstLine(status.error ?? '读取失败')
+  if (!status.ok) return errorLine(status.error ?? '读取失败')
   if (!status.exists) return '还没有 settings.json'
   return `${status.model || '未指定模型'} · ${hostOf(status.baseUrl) || '未设置 Base URL'}`
 }
@@ -70,10 +84,6 @@ export function hostOf(url: string | undefined): string {
 
 export function profileModel(profile: ProfileView): string {
   return effectiveModel(profile.settings.env, profile.settings.model)
-}
-
-export function firstLine(text: string): string {
-  return text.split(/\r?\n/).find((line) => line.trim())?.trim() ?? ''
 }
 
 export function shorten(text: string, max = 160): string {
@@ -142,22 +152,100 @@ export function usageCount(statuses: Record<string, NodeStatus>, profile: string
   return Object.values(statuses).filter((status) => status.ok && status.matchedProfile === profile).length
 }
 
+/** What a node belongs to: a template, or one of the states that is not a template. */
+export type BucketKey = `tpl:${string}` | 'custom' | 'missing' | 'bad' | 'unknown'
+/** A status filter (the tiles) or a bucket (a legend chip or a bar segment). */
+export type Filter = 'all' | 'ok' | 'bad' | 'missing' | BucketKey
+
+export function bucketOf(status: NodeStatus | undefined): BucketKey {
+  if (!status) return 'unknown'
+  if (!status.ok) return 'bad'
+  if (!status.exists) return 'missing'
+  return status.matchedProfile ? `tpl:${status.matchedProfile}` : 'custom'
+}
+
+export type SliceKind = 'template' | 'custom' | 'missing' | 'bad' | 'unknown'
+
+/** One template (or one of the other states) and the nodes that are on it. */
+export type Slice = {
+  key: BucketKey
+  kind: SliceKind
+  label: string
+  sub: string
+  /** The template's place in the list (0-based): its colour follows it. -1 when it has none. */
+  slot: number
+  names: string[]
+}
+
+/** How many templates get a colour of their own; the rest share one grey. */
+export const SERIES_SLOTS = 8
+
+const OTHER_SLICES: { key: BucketKey; kind: SliceKind; label: string; sub: string }[] = [
+  { key: 'custom', kind: 'custom', label: '自定义配置', sub: '不在任何模板上' },
+  { key: 'missing', kind: 'missing', label: '无配置', sub: '还没有 settings.json' },
+  { key: 'bad', kind: 'bad', label: '读取失败', sub: '连不上，或无法读取' },
+  { key: 'unknown', kind: 'unknown', label: '未检测', sub: '还没有读取' }
+]
+
+/**
+ * Every node in exactly one slice: the templates in their list order (the order the switch tab
+ * shows them in), then the states that are not templates. Problems come first in the list.
+ */
+export function slices(nodes: readonly Node[], profiles: readonly ProfileView[], statuses: Record<string, NodeStatus>): Slice[] {
+  const byKey = new Map<BucketKey, string[]>()
+  for (const node of nodes) {
+    const key = bucketOf(statuses[node.name])
+    const names = byKey.get(key)
+    if (names) names.push(node.name)
+    else byKey.set(key, [node.name])
+  }
+  const out: Slice[] = []
+  const folded: Slice = { key: 'tpl:other', kind: 'template', label: '其他模板', sub: `${profiles.length - SERIES_SLOTS} 个模板`, slot: -1, names: [] }
+  profiles.forEach((profile, index) => {
+    const key = `tpl:${profile.name}` as BucketKey
+    const names = byKey.get(key) ?? []
+    if (index >= SERIES_SLOTS) {
+      folded.names.push(...names)
+      return
+    }
+    const env = (profile.settings.env ?? {}) as Record<string, unknown>
+    const baseUrl = typeof env.ANTHROPIC_BASE_URL === 'string' ? env.ANTHROPIC_BASE_URL : ''
+    out.push({
+      key,
+      kind: 'template',
+      label: profile.name,
+      sub: `${profileModel(profile) || '未指定模型'} · ${hostOf(baseUrl) || '未设置 Base URL'}`,
+      slot: index,
+      names
+    })
+  })
+  if (profiles.length > SERIES_SLOTS) out.push(folded)
+  const rest = OTHER_SLICES.map((item) => ({ ...item, slot: -1, names: byKey.get(item.key) ?? [] }))
+  // What needs attention first (failures before nodes that are merely empty), then the
+  // templates, then the rest.
+  const first = (kind: SliceKind): number => (kind === 'bad' ? 0 : kind === 'missing' ? 1 : 2)
+  return [...rest.filter((slice) => first(slice.kind) < 2).sort((a, b) => first(a.kind) - first(b.kind)), ...out, ...rest.filter((slice) => first(slice.kind) === 2)]
+}
+
 /** The nodes a filter and a search string leave in, in list order. */
 export function visibleNodes(
   nodes: readonly Node[],
   statuses: Record<string, NodeStatus>,
-  filter: 'all' | 'ok' | 'bad' | 'missing',
+  filter: Filter,
   query: string,
   refreshing: boolean
 ): Node[] {
   const needle = query.trim().toLowerCase()
   return nodes.filter((node) => {
-    const kind = statusKind(statuses[node.name], refreshing)
-    if (filter === 'ok' && kind !== 'ok') return false
-    if (filter === 'bad' && kind !== 'bad') return false
-    if (filter === 'missing' && kind !== 'missing') return false
-    if (!needle) return true
     const status = statuses[node.name]
+    if (filter !== 'all') {
+      if (filter === 'ok' || filter === 'bad' || filter === 'missing') {
+        if (statusKind(status, refreshing) !== filter) return false
+      } else if (bucketOf(status) !== filter) {
+        return false
+      }
+    }
+    if (!needle) return true
     const haystack = [node.name, node.host, node.user, status?.model, status?.baseUrl, status?.matchedProfile]
       .filter(Boolean)
       .join(' ')

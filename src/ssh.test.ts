@@ -89,6 +89,7 @@ test('ssh arguments leave the port, the user and the key to the SSH config when 
     'ServerAliveInterval=15',
     '-o',
     'ServerAliveCountMax=2',
+    '--',
     '10.0.0.1',
     'python3 -'
   ])
@@ -100,7 +101,7 @@ test('ssh arguments carry the port, the user and the key when they are set', asy
     const key = path.join(dir, 'id_test')
     await writeFile(key, 'PRIVATE', 'utf8')
     const args = sshArgs(node({ host: 'alias', user: 'ai', port: 2222, identityFile: key }), 'python', HOME)
-    assert.deepEqual(args.slice(-8), ['-p', '2222', '-i', key, '-o', 'IdentitiesOnly=yes', 'ai@alias', 'python -'])
+    assert.deepEqual(args.slice(-9), ['-p', '2222', '-i', key, '-o', 'IdentitiesOnly=yes', '--', 'ai@alias', 'python -'])
     assert.equal(sshTarget(node({ user: ' ai ' })), 'ai@10.0.0.1')
   } finally {
     await rm(dir, { recursive: true, force: true })
@@ -111,6 +112,18 @@ test('ssh arguments refuse an empty host, a bad port and a key that is not there
   assert.throws(() => sshArgs(node({ host: ' ' }), 'python3', HOME), /主机不能为空/)
   assert.throws(() => sshArgs(node({ port: 70000 }), 'python3', HOME), /端口/)
   assert.throws(() => sshArgs(node({ identityFile: path.join(HOME, 'nope') }), 'python3', HOME), /私钥不存在/)
+})
+
+test('a host or user that ssh could read as an option, or as two arguments, never reaches it', () => {
+  // Even a node stored by an older version is checked here, not only when it is saved.
+  for (const host of ['-oProxyCommand=calc', 'host with space', 'host\nname', 'user@host', 'ho　st']) {
+    assert.throws(() => sshArgs(node({ host }), 'python3', HOME), /SSH 主机无效/)
+  }
+  for (const user of ['-o', 'a b', 'a\tb', 'a\u0000b', 'a@b']) {
+    assert.throws(() => sshArgs(node({ user }), 'python3', HOME), /SSH 用户无效/)
+  }
+  // The option terminator comes before the target, whatever the target looks like.
+  assert.deepEqual(sshArgs(node({ host: '10.0.0.1', user: 'ai' }), 'python3', HOME).slice(-3), ['--', 'ai@10.0.0.1', 'python3 -'])
 })
 
 test('a home-relative key path is expanded', () => {

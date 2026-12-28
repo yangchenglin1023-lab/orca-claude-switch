@@ -65,7 +65,9 @@ export function reconcile<T>(
   key: (item: T, index: number) => string,
   renderItem: (item: T, index: number) => Markup,
   classFor?: (item: T, index: number) => string,
-  attrFor?: (item: T, index: number) => Record<string, string>
+  attrFor?: (item: T, index: number) => Record<string, string>,
+  /** Inline style for the row itself (a width, a colour); it replaces the previous one. */
+  styleFor?: (item: T, index: number) => string
 ): void {
   const existing = new Map<string, HTMLElement>()
   for (const child of Array.from(parent.children) as HTMLElement[]) {
@@ -89,7 +91,11 @@ export function reconcile<T>(
       row.innerHTML = next
       rendered.set(row, next)
       row.classList.add('is-entering')
-      row.style.setProperty('--i', String(Math.min(index, 12)))
+    }
+    const style = `--i:${Math.min(index, 12)};${styleFor?.(item, index) ?? ''}`
+    if (row.dataset.style !== style) {
+      row.dataset.style = style
+      row.setAttribute('style', style)
     }
     const classes = classFor?.(item, index) ?? ''
     if (row.dataset.cls !== classes) {

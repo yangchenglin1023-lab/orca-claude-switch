@@ -5,6 +5,7 @@ import {
   isPlainObject,
   matchProfile,
   redactSettings,
+  sshNameProblem,
   validateNode,
   validateProfile,
   SECRET_PLACEHOLDER,
@@ -37,6 +38,20 @@ test('a node needs a name and a host, and cannot reuse a name or the local one',
   assert.throws(() => validateNode(node(), [node()]), /重复/)
   assert.throws(() => validateNode(node({ port: 70000 }), []), /端口/)
   validateNode(node({ port: 22, user: 'ai', identityFile: '~/.ssh/k', remoteHome: '/home/ai' }), [node({ name: 'b' })])
+})
+
+test('a host or user that ssh would read as an option, or as two arguments, is refused', () => {
+  assert.throws(() => validateNode(node({ host: '-oProxyCommand=calc' }), []), /主机无效.*- 开头/)
+  assert.throws(() => validateNode(node({ host: 'a b' }), []), /主机无效.*空格/)
+  assert.throws(() => validateNode(node({ host: 'a\nb' }), []), /主机无效.*控制字符/)
+  assert.throws(() => validateNode(node({ host: 'a@b' }), []), /主机无效.*@/)
+  assert.throws(() => validateNode(node({ user: '-o' }), []), /用户无效.*- 开头/)
+  assert.throws(() => validateNode(node({ user: 'a b' }), []), /用户无效.*空格/)
+  assert.throws(() => validateNode(node({ user: 'a@b' }), []), /用户无效.*@/)
+  // An empty user is fine: the SSH config decides.
+  validateNode(node({ user: '' }), [])
+  assert.equal(sshNameProblem('10.0.0.1'), null)
+  assert.equal(sshNameProblem('id_ed25519-user.name'), null)
 })
 
 test('a profile needs a http(s) base URL, an env object and a known credential field', () => {
@@ -145,6 +160,7 @@ test('sanitizeConfig keeps what is usable and names what it drops', () => {
       { name: '本机', host: 'h' },
       { name: 'ok', host: 'h' },
       { name: 'bad port', host: 'h', port: 99999 },
+      { name: 'bad host', host: '-oProxyCommand=calc' },
       'nope'
     ],
     profiles: {
@@ -157,7 +173,7 @@ test('sanitizeConfig keeps what is usable and names what it drops', () => {
   assert.deepEqual(config.nodes, [{ name: 'ok', host: 'h', user: 'u', port: 22, identityFile: '', remoteHome: '' }])
   assert.deepEqual(Object.keys(config.profiles), ['good'])
   assert.deepEqual(config.options, { preserveRemote: false, concurrency: 16, timeoutSeconds: 60 })
-  assert.equal(problems.length, 6)
+  assert.equal(problems.length, 7)
 })
 
 test('sanitizeConfig starts from the defaults for anything that is not a config', () => {

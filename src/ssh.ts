@@ -4,7 +4,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
-import type { Node } from './model.ts'
+import { sshNameProblem, type Node } from './model.ts'
 import { buildSource, isPythonMissing, parseOutput, type Payload } from './remote.ts'
 
 export type RunOptions = { timeoutMs: number; signal?: AbortSignal }
@@ -71,6 +71,12 @@ export function sshTarget(node: Node): string {
 export function sshArgs(node: Node, python: string, home: string): string[] {
   const host = node.host.trim()
   if (!host) throw new Error('服务器主机不能为空')
+  // Checked here as well as when the node is saved: a node stored by an older version, or
+  // one that came from a file, must not reach ssh with something that reads as an option.
+  for (const [label, value] of [['主机', host], ['用户', node.user.trim()]] as const) {
+    const problem = value ? sshNameProblem(value) : null
+    if (problem) throw new Error(`SSH ${label}无效：${problem}`)
+  }
   const port = Number(node.port) || 0
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error('SSH 端口必须在 0～65535 之间（0 表示使用 SSH 配置）')
@@ -94,7 +100,8 @@ export function sshArgs(node: Node, python: string, home: string): string[] {
     if (!isFile(file)) throw new Error(`SSH 私钥不存在：${file}`)
     args.push('-i', file, '-o', 'IdentitiesOnly=yes')
   }
-  args.push(sshTarget(node), `${python} -`)
+  // `--` ends the options: what follows is the target and the command, whatever they look like.
+  args.push('--', sshTarget(node), `${python} -`)
   return args
 }
 

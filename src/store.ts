@@ -61,7 +61,15 @@ export function sanitizeConfig(raw: unknown): { config: Config; problems: string
         identityFile: str(item.identityFile),
         remoteHome: str(item.remoteHome)
       }
-      if (!node.name || !node.host || names.has(node.name) || !Number.isInteger(node.port) || node.port < 0 || node.port > 65535) {
+      if (names.has(node.name)) {
+        problems.push(`忽略了一条无效的节点记录：${node.name}（名称重复）`)
+        continue
+      }
+      // The same checks a node must pass when it is saved: what does not would reach ssh as
+      // an option or as the wrong target.
+      try {
+        validateNode(node, [])
+      } catch {
         problems.push(`忽略了一条无效的节点记录${node.name ? `：${node.name}` : ''}`)
         continue
       }

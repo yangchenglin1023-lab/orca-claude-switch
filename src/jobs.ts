@@ -41,6 +41,12 @@ export type SwitchOptions = {
   applyProtected?: boolean
   /** Ask each node's provider, after the switch, whether the key and the model are accepted. */
   verify?: boolean
+  /**
+   * Also write each node's .claude.json: mark onboarding done and approve the API key, so
+   * Claude Code does not ask. Off unless asked for: by default Claude Code keeps its own
+   * consent prompt for a new key.
+   */
+  approveKey?: boolean
 }
 
 const text = (value: JsonValue | undefined): string => (typeof value === 'string' ? value : '')
@@ -52,14 +58,22 @@ export function buildApplyPayload(
   secret: string,
   node: Node,
   preserveRemote: boolean,
-  skipTopLevel: readonly string[] = []
+  skipTopLevel: readonly string[] = [],
+  approveKey = false
 ): ApplyPayload {
   validateProfile(profileName, profile)
   if (!secret.trim()) throw new Error(`模板 ${profileName} 尚未填写 API Key/Token`)
   const settings = structuredClone(profile.settings)
   const env = settings.env as Record<string, JsonValue>
   env[profile.credentialKey] = secret.trim()
-  return { action: 'apply', root: node.remoteHome.trim(), settings, preserve_remote: preserveRemote, skip_top_level: [...skipTopLevel] }
+  return {
+    action: 'apply',
+    root: node.remoteHome.trim(),
+    settings,
+    preserve_remote: preserveRemote,
+    skip_top_level: [...skipTopLevel],
+    approve_claude_json: approveKey
+  }
 }
 
 /** The payload that asks the provider whether the template's key and model are accepted. */
@@ -151,7 +165,8 @@ export function createJobs(deps: JobsDeps): {
     timeoutSeconds: number,
     concurrency: number,
     skip: readonly string[],
-    verify: boolean
+    verify: boolean,
+    approve: boolean
   ): Promise<void> => {
     const { job, controller } = entry
     const queue = nodes.map((node, index) => ({ node, item: job.items[index]! }))
@@ -167,7 +182,7 @@ export function createJobs(deps: JobsDeps): {
         item.startedAt = now()
         emit(entry)
         try {
-          const payload = buildApplyPayload(profileName, profile, secret, node, job.preserveRemote, skip)
+          const payload = buildApplyPayload(profileName, profile, secret, node, job.preserveRemote, skip, approve)
           const raw = (await deps.run(node, payload, { timeoutMs: timeoutSeconds * 1000, signal: controller.signal })) as RawApply
           item.result = {
             path: raw.path,
@@ -215,8 +230,9 @@ export function createJobs(deps: JobsDeps): {
     const preserve = preserveRemote ?? config.options.preserveRemote
     const skip = preserve && options.applyProtected !== true ? [...PROTECTED_TOP_LEVEL_KEYS] : []
     const verify = options.verify === true
+    const approve = options.approveKey === true
     // Fail before anything starts when the template or its key is not usable.
-    buildApplyPayload(profileName, profile, secret, nodes[0]!, preserve, skip)
+    buildApplyPayload(profileName, profile, secret, nodes[0]!, preserve, skip, approve)
     // Nothing awaits between this check and the booking, so two starts cannot both pass it.
     const clash = nodes.find((node) => busy.has(node.name))
     if (clash) throw new Error(`节点 ${clash.name} 正在切换中，请等它结束`)
@@ -233,7 +249,7 @@ export function createJobs(deps: JobsDeps): {
     jobs.set(job.id, entry)
     latestId = job.id
     post(entry)
-    void execute(entry, nodes, profileName, profile, secret, config.options.timeoutSeconds, config.options.concurrency, skip, verify).catch(
+    void execute(entry, nodes, profileName, profile, secret, config.options.timeoutSeconds, config.options.concurrency, skip, verify, approve).catch(
       (error) => {
         // Nothing in `execute` is expected to throw; if it does, the job must still end.
         for (const node of nodes) busy.delete(node.name)

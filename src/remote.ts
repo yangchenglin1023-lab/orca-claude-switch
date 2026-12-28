@@ -19,6 +19,11 @@ export type ApplyPayload = {
   preserve_remote: boolean
   /** Top-level sections of the template to leave out: the node keeps its own. */
   skip_top_level?: string[]
+  /**
+   * Also write .claude.json: mark onboarding done and approve the API key, so Claude Code
+   * does not ask. Only when the person asked for it; left out, .claude.json is not touched.
+   */
+  approve_claude_json?: boolean
 }
 /** One minimal request to the provider, to see whether the key and the model are accepted. */
 export type VerifyPayload = {

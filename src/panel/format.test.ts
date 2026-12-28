@@ -4,12 +4,15 @@ import type { Job, Node, NodeStatus } from '../model.ts'
 import type { HistoryEntry } from '../protocol.ts'
 import {
   allNodes,
+  bucketOf,
   bytes,
   candidateLine,
+  errorLine,
   historyLine,
   jobProgress,
   nodeTarget,
   shorten,
+  slices,
   statusKind,
   statusLine,
   templateLine,
@@ -38,7 +41,10 @@ test('a node is normal, missing, failed or not read yet', () => {
   assert.equal(statusKind(undefined), 'unknown')
   assert.equal(statusKind(undefined, true), 'checking')
   assert.equal(statusLine(status({ model: 'opus', baseUrl: 'https://open.bigmodel.cn/api/anthropic' })), 'opus · open.bigmodel.cn')
-  assert.equal(statusLine(status({ ok: false, error: 'SSH 执行失败（退出码 255）：\nPermission denied' })), 'SSH 执行失败（退出码 255）：')
+  // A failure that announces itself on one line and gives the reason on the next shows the reason.
+  assert.equal(statusLine(status({ ok: false, error: 'SSH 执行失败（退出码 255）：\nPermission denied' })), 'Permission denied')
+  assert.equal(errorLine('连接超时'), '连接超时')
+  assert.equal(errorLine('  \n 第一行 \n第二行'), '第一行')
   assert.equal(statusLine(status({ exists: false })), '还没有 settings.json')
   assert.equal(statusLine(undefined, true), '正在读取…')
 })
@@ -80,6 +86,48 @@ test('a search and a filter leave the nodes that match', () => {
   assert.deepEqual(visibleNodes(nodes, statuses, 'all', 'MINIMAX', false).map((item) => item.name), ['erp'])
   assert.deepEqual(visibleNodes(nodes, statuses, 'all', '10.0.0.53', false).map((item) => item.name), ['gpu'])
   assert.deepEqual(visibleNodes(nodes, statuses, 'all', 'nothing', false), [])
+  // A bucket leaves the nodes that are on it.
+  assert.deepEqual(visibleNodes(nodes, statuses, 'tpl:minimax-scale', '', false).map((item) => item.name), ['erp'])
+  assert.deepEqual(visibleNodes(nodes, statuses, 'custom', '', false).map((item) => item.name), [])
+})
+
+test('every node is in one slice: the templates in their order, the problems first', () => {
+  const nodes = [node({ name: '本机' }), node({ name: 'erp' }), node({ name: 'gpu' }), node({ name: 'build' }), node({ name: 'fresh' })]
+  const profiles = [
+    { name: 'kimi', credentialKey: 'ANTHROPIC_API_KEY' as const, settings: { env: { ANTHROPIC_BASE_URL: 'https://api.kimi.com' }, model: 'k' }, hasSecret: true },
+    { name: 'glm', credentialKey: 'ANTHROPIC_AUTH_TOKEN' as const, settings: { env: { ANTHROPIC_BASE_URL: 'https://open.bigmodel.cn' }, model: 'opus' }, hasSecret: true }
+  ]
+  const statuses = {
+    本机: status({ name: '本机', matchedProfile: 'glm' }),
+    erp: status({ name: 'erp', matchedProfile: 'kimi' }),
+    gpu: status({ name: 'gpu', ok: false, error: '超时' }),
+    build: status({ name: 'build', exists: false })
+  }
+  assert.equal(bucketOf(statuses['本机']), 'tpl:glm')
+  assert.equal(bucketOf(statuses['gpu']), 'bad')
+  assert.equal(bucketOf(statuses['build']), 'missing')
+  assert.equal(bucketOf(status({ matchedProfile: null })), 'custom')
+  assert.equal(bucketOf(undefined), 'unknown')
+
+  const all = slices(nodes, profiles, statuses)
+  assert.deepEqual(
+    all.map((slice) => [slice.key, slice.names]),
+    [
+      ['bad', ['gpu']],
+      ['missing', ['build']],
+      ['tpl:kimi', ['erp']],
+      ['tpl:glm', ['本机']],
+      ['custom', []],
+      ['unknown', ['fresh']]
+    ]
+  )
+  // A template's colour follows its place in the list, not how many nodes are on it.
+  assert.deepEqual(all.filter((slice) => slice.kind === 'template').map((slice) => slice.slot), [0, 1])
+  assert.equal(all.find((slice) => slice.key === 'tpl:glm')?.sub, 'opus · open.bigmodel.cn')
+  assert.equal(
+    all.reduce((sum, slice) => sum + slice.names.length, 0),
+    nodes.length
+  )
 })
 
 test('a job counts what it has done', () => {

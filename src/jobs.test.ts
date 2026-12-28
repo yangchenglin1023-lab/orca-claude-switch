@@ -108,11 +108,14 @@ test('the payload carries the key in the template and the node home as root', ()
     root: '/home/b',
     settings: { env: { ANTHROPIC_BASE_URL: 'https://k', ANTHROPIC_API_KEY: 'sk-key' }, model: 'k' },
     preserve_remote: false,
-    skip_top_level: []
+    skip_top_level: [],
+    // .claude.json is not touched unless the switch was asked to approve the key.
+    approve_claude_json: false
   })
   // The sections a node keeps unless asked otherwise.
   const withHooks = buildApplyPayload('kimi', profiles.kimi!, 'sk-key', config().nodes[1]!, true, ['hooks', 'statusLine'])
   assert.deepEqual(withHooks.skip_top_level, ['hooks', 'statusLine'])
+  assert.equal(withHooks.approve_claude_json, false)
   // The stored template is not changed by building a payload.
   assert.equal((profiles.kimi!.settings.env as Record<string, string>).ANTHROPIC_API_KEY, '{{SECRET}}')
   assert.throws(() => buildApplyPayload('kimi', profiles.kimi!, ' ', config().nodes[0]!, true), /尚未填写/)
@@ -120,6 +123,17 @@ test('the payload carries the key in the template and the node home as root', ()
     () => buildApplyPayload('x', { credentialKey: 'ANTHROPIC_API_KEY', settings: { env: {} } }, 'k', config().nodes[0]!, true),
     /Base URL/
   )
+})
+
+test('.claude.json is written only when the switch was asked to approve the key', async () => {
+  const h = harness()
+  const plain = await h.jobs.start(['a'], 'kimi')
+  await waitFor(() => finished(h.jobs.get(plain.id)), 'the plain job to finish')
+  assert.equal((h.calls[0]!.payload as { approve_claude_json: boolean }).approve_claude_json, false)
+
+  const approving = await h.jobs.start(['b'], 'kimi', true, { approveKey: true })
+  await waitFor(() => finished(h.jobs.get(approving.id)), 'the approving job to finish')
+  assert.equal((h.calls.at(-1)!.payload as { approve_claude_json: boolean }).approve_claude_json, true)
 })
 
 test('the local node comes first and is not part of the config', () => {

@@ -260,9 +260,12 @@ def main():
         raise ValueError("模板 settings/env 格式无效")
     claude_dir.mkdir(parents=True, exist_ok=True)
     current = load_json(settings_path)
-    # Read .claude.json before anything is written: an unreadable one must not leave
-    # settings.json switched on its own.
-    claude_json = load_json(claude_json_path)
+    # .claude.json is Claude Code's own file: its onboarding flag and its record of approved
+    # API keys are its consent. It is written only when the person asked for that; otherwise
+    # it is not even read, and Claude Code asks about a new key itself. When it is going to be
+    # written it is read first: an unreadable one must not leave settings.json switched alone.
+    approve = data.get("approve_claude_json") is True
+    claude_json = load_json(claude_json_path) if approve else None
     if data.get("preserve_remote", True):
         settings = current
         for key in MANAGED_TOP_LEVEL_KEYS:
@@ -283,40 +286,43 @@ def main():
     else:
         settings = copy.deepcopy(incoming)
 
-    claude_json["penguinModeOrgEnabled"] = True
-    claude_json["hasCompletedOnboarding"] = True
-    # Claude Code asks for approval before using an env-provided API key. Its
-    # standard approval record is the last 20 characters, not the full secret.
-    api_key = settings.get("env", {}).get("ANTHROPIC_API_KEY", "")
-    if api_key:
-        responses = claude_json.setdefault("customApiKeyResponses", {})
-        if not isinstance(responses, dict):
-            responses = {}
-            claude_json["customApiKeyResponses"] = responses
-        approved = responses.setdefault("approved", [])
-        rejected = responses.setdefault("rejected", [])
-        if not isinstance(approved, list) or not isinstance(rejected, list):
-            raise ValueError(".claude.json 的 customApiKeyResponses 格式无效")
-        suffix = api_key[-20:]
-        if suffix not in approved:
-            approved.append(suffix)
-        responses["rejected"] = [item for item in rejected if item != suffix]
+    if claude_json is not None:
+        claude_json["penguinModeOrgEnabled"] = True
+        claude_json["hasCompletedOnboarding"] = True
+        # Claude Code asks for approval before using an env-provided API key. Its
+        # standard approval record is the last 20 characters, not the full secret.
+        api_key = settings.get("env", {}).get("ANTHROPIC_API_KEY", "")
+        if api_key:
+            responses = claude_json.setdefault("customApiKeyResponses", {})
+            if not isinstance(responses, dict):
+                responses = {}
+                claude_json["customApiKeyResponses"] = responses
+            approved = responses.setdefault("approved", [])
+            rejected = responses.setdefault("rejected", [])
+            if not isinstance(approved, list) or not isinstance(rejected, list):
+                raise ValueError(".claude.json 的 customApiKeyResponses 格式无效")
+            suffix = api_key[-20:]
+            if suffix not in approved:
+                approved.append(suffix)
+            responses["rejected"] = [item for item in rejected if item != suffix]
 
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     settings_backup = backup(settings_path, stamp)
     write_json(settings_path, settings)
 
-    claude_json_backup = backup(claude_json_path, stamp)
-    try:
-        write_json(claude_json_path, claude_json)
-    except OSError:
-        # settings.json is already switched: put it back, so a failed switch leaves nothing
-        # half-applied. The backup stays, as it would after any switch.
-        if settings_backup:
-            shutil.copy2(settings_backup, str(settings_path))
-        elif settings_path.exists():
-            settings_path.unlink()
-        raise
+    claude_json_backup = None
+    if claude_json is not None:
+        claude_json_backup = backup(claude_json_path, stamp)
+        try:
+            write_json(claude_json_path, claude_json)
+        except OSError:
+            # settings.json is already switched: put it back, so a failed switch leaves nothing
+            # half-applied. The backup stays, as it would after any switch.
+            if settings_backup:
+                shutil.copy2(settings_backup, str(settings_path))
+            elif settings_path.exists():
+                settings_path.unlink()
+            raise
     emit({
         "path": str(settings_path),
         "base_url": settings.get("env", {}).get("ANTHROPIC_BASE_URL", ""),

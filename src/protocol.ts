@@ -7,11 +7,10 @@ import type { NodePreview } from './preview.ts'
 export type LegacyPreview = {
   path: string
   found: boolean
-  error?: string
   nodes: string[]
   profiles: { name: string; baseUrl: string; model: string; hasSecret: boolean }[]
-  /** How many API keys the key store holds; their values are never sent to the panel. */
-  secrets: number
+  /** Whether the standalone app's key store file is there. The preview only looks at its name. */
+  keyStore: boolean
 }
 
 export type SshCandidates = { path: string; aliases: string[]; error?: string }
@@ -50,14 +49,14 @@ declare module 'orca' {
 
     /** Starts switching the named nodes to a profile; answers at once with the job. */
     'cs.switch.start': {
-      input: { names: string[]; profile: string; preserveRemote?: boolean; applyProtected?: boolean; verify?: boolean }
+      input: { names: string[]; profile: string; preserveRemote?: boolean; applyProtected?: boolean; verify?: boolean; approveKey?: boolean }
       output: { job: Job }
     }
     'cs.job.get': { input: { jobId?: string } | undefined; output: { job: Job | null } }
     'cs.job.cancel': { input: { jobId: string }; output: { ok: boolean } }
     /** What switching the named nodes to a profile would change on each; reads only. */
     'cs.switch.preview': {
-      input: { names: string[]; profile: string; preserveRemote?: boolean; applyProtected?: boolean }
+      input: { names: string[]; profile: string; preserveRemote?: boolean; applyProtected?: boolean; approveKey?: boolean }
       output: { items: NodePreview[] }
     }
     /** The finished switches this plugin remembers, newest first. */

@@ -22,6 +22,8 @@ export type NodePreview = {
   overwritten: string[]
   /** Sections the template has that are left out, the node keeping its own. */
   kept: string[]
+  /** What the switch does to .claude.json: nothing, or approve the key and mark onboarding done. */
+  claudeJson: 'untouched' | 'approve'
 }
 
 const text = (value: unknown): string =>
@@ -35,10 +37,14 @@ const row = (label: string, from: string, to: string): PreviewRow => ({
 })
 
 export function failedPreview(name: string, error: string): NodePreview {
-  return { name, ok: false, error, rows: [], removed: [], added: [], overwrite: false, overwritten: [], kept: [] }
+  return { name, ok: false, error, rows: [], removed: [], added: [], overwrite: false, overwritten: [], kept: [], claudeJson: 'untouched' }
 }
 
-export function buildPreview(name: string, raw: RawShow, profile: Profile, preserve: boolean, skip: readonly string[] = []): NodePreview {
+/**
+ * `approve` says whether the switch will also write .claude.json (approve the key, mark
+ * onboarding done). It is off unless the person asks for it, and the preview says which.
+ */
+export function buildPreview(name: string, raw: RawShow, profile: Profile, preserve: boolean, skip: readonly string[] = [], approve = false): NodePreview {
   const current = raw.settings
   const currentEnv = isPlainObject(current.env) ? current.env : {}
   const nextEnv = isPlainObject(profile.settings.env) ? profile.settings.env : {}
@@ -66,5 +72,5 @@ export function buildPreview(name: string, raw: RawShow, profile: Profile, prese
   const extras = Object.keys(profile.settings).filter((key) => key !== 'env' && key !== 'model' && key !== 'effortLevel')
   const overwritten = preserve ? extras.filter((key) => !skip.includes(key)) : extras
   const kept = preserve ? extras.filter((key) => skip.includes(key)) : []
-  return { name, ok: true, rows, removed, added, overwrite: !preserve, overwritten, kept }
+  return { name, ok: true, rows, removed, added, overwrite: !preserve, overwritten, kept, claudeJson: approve ? 'approve' : 'untouched' }
 }

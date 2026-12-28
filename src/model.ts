@@ -190,6 +190,20 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+/**
+ * What is wrong with a host or a user that would go on the ssh command line, or null when it is
+ * fine. OpenSSH reads an argument that starts with `-` as an option (`-oProxyCommand=…` runs a
+ * command on this machine), a space would make one target into two arguments, a control
+ * character has no place in a name, and `@` would make ssh read another user or host than the
+ * one typed.
+ */
+export function sshNameProblem(value: string): string | null {
+  if (value.startsWith('-')) return '不能以 - 开头'
+  if (/[\s\u0000-\u001f\u007f]/.test(value)) return '不能包含空格或控制字符'
+  if (value.includes('@')) return '不能包含 @'
+  return null
+}
+
 /** The same checks the standalone app makes, with its messages. Throws Error. */
 export function validateNode(node: Node, others: readonly Node[]): void {
   const name = text(node.name)
@@ -199,6 +213,11 @@ export function validateNode(node: Node, others: readonly Node[]): void {
   if (others.some((other) => other.name === name)) throw new Error(`服务器名称重复：${name}`)
   const port = Number(node.port)
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`服务器 ${name} 的端口无效`)
+  const hostProblem = sshNameProblem(host)
+  if (hostProblem) throw new Error(`服务器 ${name} 的主机无效：${hostProblem}`)
+  const user = text(node.user)
+  const userProblem = user ? sshNameProblem(user) : null
+  if (userProblem) throw new Error(`服务器 ${name} 的用户无效：${userProblem}`)
 }
 
 export function validateProfile(name: string, profile: Profile): void {

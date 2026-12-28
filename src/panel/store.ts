@@ -7,7 +7,7 @@ import type { Candidate } from '../candidates.ts'
 import type { BackupsView, ImportResult, Job, Node, NodeStatus, Options, Profile, StateView } from '../model.ts'
 import type { HistoryEntry, LegacyPreview } from '../protocol.ts'
 import type { NodePreview } from '../preview.ts'
-import { jobProgress, type Tone } from './format.ts'
+import { allNodes, jobProgress, type Filter, type Tone } from './format.ts'
 
 export type Tab = 'overview' | 'switch' | 'nodes' | 'templates' | 'backups' | 'settings'
 export const TABS: { id: Tab; label: string }[] = [
@@ -27,6 +27,10 @@ export type Toast = { id: number; tone: Tone; text: string }
 export type NodeForm = { original: string; name: string; epoch: number; error: string | null; busy: boolean; hint: string | null }
 export type TplForm = { original: string; epoch: number; error: string | null; busy: boolean; json: string }
 export type Picker = { source: 'ssh' | 'orca'; items: { name: string; note: string }[]; picked: string[]; error: string | null; loading: boolean }
+/** The nodes a quick switch was opened for: a whole group (drawn under its header), or one node (drawn in its row). */
+export type Quick = { names: string[]; group: boolean; epoch: number }
+/** How a finished job ended, in words: shown in the dock and at the top of the job card. */
+export type Outcome = { jobId: string; tone: Tone; title: string; text: string }
 
 export type State = {
   ready: boolean
@@ -45,10 +49,22 @@ export type State = {
   banner: Banner | null
   toasts: Toast[]
   tab: Tab
+  /** How the last finished job ended; cleared when the next one starts. */
+  outcome: Outcome | null
+  /** The job whose dock has been closed; the dock of any other job shows. */
+  dockDismissed: string | null
+  /** The keyboard shortcut card is open. */
+  help: boolean
+  /** The list of newly found servers is expanded. */
+  candidatesOpen: boolean
+  /** Nodes read again after a switch or a restore, by the time they were read: they glow for a moment. */
+  fresh: Record<string, number>
   // overview
   expanded: string | null
-  filter: 'all' | 'ok' | 'bad' | 'missing'
+  filter: Filter
   query: string
+  /** The template chooser of a quick switch, and the nodes it would switch. */
+  quick: Quick | null
   // switch
   profile: string
   selected: string[]
@@ -57,7 +73,14 @@ export type State = {
   applyProtected: boolean
   /** Ask each node's provider, after the switch, whether the key and the model are accepted. */
   verify: boolean
+  /**
+   * Also write each node's .claude.json: approve the key and mark onboarding done. Off unless
+   * asked for: Claude Code keeps its own consent prompt for a new key.
+   */
+  approveKey: boolean
   confirm: boolean
+  /** The open confirmation came from a quick switch: cancelling it leaves nothing ticked. */
+  confirmQuick: boolean
   preview: NodePreview[] | null
   previewing: boolean
   // nodes
@@ -115,16 +138,24 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
     history: [],
     banner: null,
     toasts: [],
+    outcome: null,
+    dockDismissed: null,
+    help: false,
+    candidatesOpen: savedFlag('candidatesOpen', true),
+    fresh: {},
     tab: savedTab(),
     expanded: null,
     filter: 'all',
     query: '',
+    quick: null,
     profile: '',
     selected: [],
     preserve: null,
     applyProtected: savedFlag('applyProtected', false),
     verify: savedFlag('verify', false),
+    approveKey: savedFlag('approveKey', false),
     confirm: false,
+    confirmQuick: false,
     preview: null,
     previewing: false,
     nodeForm: null,
@@ -143,8 +174,18 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
   let nextToast = 0
   let pollTimer: ReturnType<typeof setInterval> | undefined
   let finishedJob: string | null = null
+  // Nodes whose next reading should glow: those a finished job or a restore touched.
+  const freshNames = new Set<string>()
+  let freshUntil = 0
+  let freshTimer: ReturnType<typeof setTimeout> | undefined
 
   const render = (): void => notify()
+
+  /** The next reading of these nodes (within a minute) makes their rows glow. */
+  const markFresh = (names: readonly string[]): void => {
+    for (const name of names) freshNames.add(name)
+    freshUntil = Date.now() + 60_000
+  }
 
   const toast = (text: string, tone: Tone = 'success'): void => {
     const id = ++nextToast
@@ -163,8 +204,23 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
 
   const mergeStatuses = (list: readonly NodeStatus[]): void => {
     const next = { ...S.statuses }
-    for (const status of list) next[status.name] = status
+    const now = Date.now()
+    let glowing = false
+    for (const status of list) {
+      next[status.name] = status
+      if (freshNames.has(status.name) && now < freshUntil) glowing = true
+    }
     S.statuses = next
+    if (!glowing) return
+    const fresh = { ...S.fresh }
+    for (const status of list) if (freshNames.has(status.name) && now < freshUntil) fresh[status.name] = now
+    S.fresh = fresh
+    if (freshTimer) clearTimeout(freshTimer)
+    freshTimer = setTimeout(() => {
+      S.fresh = {}
+      freshNames.clear()
+      render()
+    }, 4_500)
   }
 
   /** Drops what is known about nodes that no longer exist. */
@@ -242,31 +298,27 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
     pollTimer = undefined
   }
 
-  /** The first time a job is seen finished: read the nodes it switched again. */
+  /** The first time a job is seen finished: say how it ended, and read the nodes it switched again. */
   const jobFinished = (job: Job): void => {
     if (finishedJob === job.id) return
     finishedJob = job.id
     stopPolling()
     const progress = jobProgress(job)
     const unverified = job.items.filter((item) => item.verify && !item.verify.ok).length
-    S.banner =
-      progress.failed > 0
-        ? {
-            tone: 'warning',
-            title: `切换到 ${job.profile}：${progress.ok}/${progress.total} 台成功`,
-            text: '失败的节点见下方列表；其余节点已切换。'
-          }
-        : unverified > 0
-          ? {
-              tone: 'warning',
-              title: `已切换到 ${job.profile}，但 ${unverified} 台未通过验证`,
-              text: '文件都已写入。未通过验证的节点见下方列表：请检查密钥、模型名或供应商的返回信息。'
-            }
-          : {
-              tone: 'success',
-              title: `已切换到 ${job.profile}`,
-              text: `${progress.total} 台全部成功，列表里已是这些节点现在的配置。Claude Code 通常会自行重新读取配置；若仍在用旧配置，请重载窗口或重启 Claude Code。`
-            }
+    const outcome = (tone: Tone, title: string, text: string): void => {
+      S.outcome = { jobId: job.id, tone, title, text }
+    }
+    if (progress.cancelled > 0) {
+      outcome('warning', `已取消切换到 ${job.profile}`, `${progress.ok}/${progress.total} 台在取消前已切换。`)
+    } else if (progress.failed > 0) {
+      outcome('warning', `切换到 ${job.profile}：${progress.ok}/${progress.total} 台成功`, '失败的节点见切换页的列表；其余节点已切换。')
+    } else if (unverified > 0) {
+      outcome('warning', `已切换到 ${job.profile}，但 ${unverified} 台未通过验证`, '文件都已写入。请检查密钥、模型名或供应商的返回信息。')
+    } else {
+      outcome('success', `已切换到 ${job.profile}`, `${progress.total} 台全部成功。`)
+    }
+    S.dockDismissed = null
+    markFresh(job.items.map((item) => item.name))
     void refresh(job.items.map((item) => item.name))
     void loadHistory()
   }
@@ -330,6 +382,7 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
 
   const setTab = (tab: Tab): void => {
     S.tab = tab
+    S.quick = null
     try {
       localStorage.setItem(TAB_KEY, tab)
     } catch {
@@ -350,8 +403,36 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
     setTab(tab)
   }
 
+  /** Opens the switch tab with a template chosen and nodes ticked, ready to preview. */
+  const switchTo = (profile: string, names: readonly string[]): void => {
+    S.profile = profile
+    S.selected = [...names]
+    S.confirm = false
+    setTab('switch')
+  }
+
   const dismissBanner = (): void => {
     S.banner = null
+    render()
+  }
+
+  const dismissDock = (): void => {
+    S.dockDismissed = S.job?.id ?? null
+    render()
+  }
+
+  const toggleHelp = (): void => {
+    S.help = !S.help
+    render()
+  }
+
+  const toggleCandidates = (): void => {
+    S.candidatesOpen = !S.candidatesOpen
+    try {
+      localStorage.setItem('claude-switch.candidatesOpen', String(S.candidatesOpen))
+    } catch {
+      // Not remembered; the list simply starts open next time.
+    }
     render()
   }
 
@@ -375,15 +456,47 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
 
   const toggleExpanded = (name: string): void => {
     S.expanded = S.expanded === name ? null : name
+    if (S.expanded === null && S.quick?.names.length === 1 && S.quick.names[0] === name) S.quick = null
     render()
   }
-  const setFilter = (filter: State['filter']): void => {
+  const setFilter = (filter: Filter): void => {
     S.filter = S.filter === filter ? 'all' : filter
+    S.quick = null
     render()
   }
   const setQuery = (query: string): void => {
     S.query = query
     render()
+  }
+
+  /** Opens the template chooser for a group of nodes (one node, or every node of a group). */
+  const openQuick = (names: readonly string[], group = false): void => {
+    if (names.length === 0) return
+    S.quick = { names: [...names], group, epoch: ++epoch }
+    S.expanded = !group && names.length === 1 ? names[0]! : null
+    render()
+  }
+  const closeQuick = (): void => {
+    S.quick = null
+    render()
+  }
+  /** The chooser's answer: go straight to the preview of what this switch would change. */
+  const quickSwitch = async (profile: string): Promise<void> => {
+    const names = S.quick?.names ?? []
+    if (names.length === 0) return
+    S.quick = null
+    S.profile = profile
+    S.selected = [...names]
+    S.confirm = false
+    S.confirmQuick = true
+    await openConfirm()
+  }
+  /** Every node that is not on this template yet, ticked for a switch to it. */
+  const switchRest = (profile: string): void => {
+    const names = allNodes(S.view)
+      .filter((node) => S.statuses[node.name]?.matchedProfile !== profile)
+      .map((node) => node.name)
+    switchTo(profile, names)
   }
 
   // ---- switching -------------------------------------------------------------------------------
@@ -408,8 +521,8 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
     S.confirm = false
     render()
   }
-  /** The two choices are remembered, so a later switch does what the last one did. */
-  const remember = (key: 'applyProtected' | 'verify', value: boolean): void => {
+  /** The three choices are remembered, so a later switch does what the last one did. */
+  const remember = (key: 'applyProtected' | 'verify' | 'approveKey', value: boolean): void => {
     S[key] = value
     S.confirm = false
     try {
@@ -421,6 +534,7 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
   }
   const setApplyProtected = (value: boolean): void => remember('applyProtected', value)
   const setVerify = (value: boolean): void => remember('verify', value)
+  const setApproveKey = (value: boolean): void => remember('approveKey', value)
 
   /** The chosen profile, or the first one while none is chosen or the chosen one is gone. */
   const chosenProfile = (): string => {
@@ -441,13 +555,16 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
           names: S.selected,
           profile: chosenProfile(),
           preserveRemote: S.preserve ?? S.view?.options.preserveRemote ?? true,
-          applyProtected: S.applyProtected
+          applyProtected: S.applyProtected,
+          approveKey: S.approveKey
         },
         { timeoutMs: 120_000 }
       )
       S.preview = answer.items
     } catch (error) {
       S.confirm = false
+      if (S.confirmQuick) S.selected = []
+      S.confirmQuick = false
       fail(error, '无法预览变更')
     } finally {
       S.previewing = false
@@ -458,26 +575,37 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
   const closeConfirm = (): void => {
     S.confirm = false
     S.preview = null
+    // A quick switch that was not confirmed leaves no trace on the switch tab.
+    if (S.confirmQuick) S.selected = []
+    S.confirmQuick = false
     render()
   }
 
   const startSwitch = async (): Promise<void> => {
     const profile = chosenProfile()
     if (S.selected.length === 0 || !profile) return
+    const names = S.selected
     S.confirm = false
+    S.confirmQuick = false
     S.preview = null
+    // The job takes the selection: a later switch starts from a clean list.
+    S.selected = []
     try {
       const answer = await orca.plugin.request('cs.switch.start', {
-        names: S.selected,
+        names,
         profile,
         preserveRemote: S.preserve ?? S.view?.options.preserveRemote ?? true,
         applyProtected: S.applyProtected,
-        verify: S.verify
+        verify: S.verify,
+        approveKey: S.approveKey
       })
       S.job = answer.job
+      S.outcome = null
+      S.dockDismissed = null
       S.banner = null
       pollJob(answer.job.id)
     } catch (error) {
+      S.selected = names
       fail(error, '无法开始切换')
     }
     render()
@@ -845,6 +973,7 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
         { name: S.backups.name, ...(kind === 'settings' ? { settingsBackup: file } : { claudeJsonBackup: file }) },
         { timeoutMs: 120_000 }
       )
+      markFresh([answer.status.name])
       mergeStatuses([answer.status])
       toast(`已恢复 ${answer.restored.join('、')}`)
       await loadBackups()
@@ -931,7 +1060,10 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
     ask('清空切换记录？', '这只清空本插件里的记录，不会改动任何节点。', '清空', () => void runClearHistory())
   }
 
-  const dispose = (): void => stopPolling()
+  const dispose = (): void => {
+    stopPolling()
+    if (freshTimer) clearTimeout(freshTimer)
+  }
 
   return {
     S,
@@ -942,7 +1074,12 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
     fail,
     setTab,
     goTo,
+    switchTo,
+    switchRest,
     dismissBanner,
+    dismissDock,
+    toggleHelp,
+    toggleCandidates,
     ask,
     closeModal,
     confirmModal,
@@ -952,12 +1089,16 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
     toggleExpanded,
     setFilter,
     setQuery,
+    openQuick,
+    closeQuick,
+    quickSwitch,
     setProfile,
     toggleNode,
     select,
     setPreserve,
     setApplyProtected,
     setVerify,
+    setApproveKey,
     openConfirm,
     closeConfirm,
     startSwitch,

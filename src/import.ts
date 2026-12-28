@@ -8,7 +8,8 @@ import { isCredentialKey, isPlainObject, LOCAL_NODE_NAME, type CredentialKey, ty
 
 export const LEGACY_APP = 'ClaudeRemoteSwitch'
 
-function isFile(file: string): Promise<boolean> {
+/** Whether `file` is a file; false when it is missing or cannot be read. Looks, does not open. */
+export function fileExists(file: string): Promise<boolean> {
   return stat(file).then((info) => info.isFile(), () => false)
 }
 
@@ -146,7 +147,7 @@ export async function decryptLegacySecrets(
 ): Promise<Record<string, string>> {
   const platform = deps.platform ?? process.platform
   if (platform !== 'win32') throw new Error('导入密钥目前仅支持 Windows')
-  if (!(await isFile(file))) return {}
+  if (!(await fileExists(file))) return {}
   const env = deps.env ?? process.env
   const root = env.SystemRoot ?? env.SYSTEMROOT ?? 'C:\\Windows'
   const candidates = [
@@ -280,7 +281,7 @@ export function createCliRunner(deps: { env?: NodeJS.ProcessEnv; platform?: Node
     const candidates = orcaCliCandidates(platform, env, (process as { resourcesPath?: string }).resourcesPath, process.execPath)
     let file: string | null = null
     for (const candidate of candidates) {
-      if (await isFile(candidate)) {
+      if (await fileExists(candidate)) {
         file = candidate
         break
       }

@@ -13,6 +13,7 @@ import { candidateNode, resolveCandidates, type Candidate } from './candidates.t
 import {
   createCliRunner,
   decryptLegacySecrets,
+  fileExists,
   findPluginKey,
   hasOrcaCli,
   legacyDir,
@@ -53,7 +54,7 @@ import { createStore, sanitizeConfig, type Store } from './store.ts'
 import { createRunNode, pool, type RunNode } from './targets.ts'
 
 const STATUS_ID = 'claude-switch'
-const IDLE_TEXT = 'Claude 切换'
+const IDLE_TEXT = '模型配置切换'
 const HISTORY_KEY = 'history'
 const HISTORY_LIMIT = 20
 const DISMISSED_KEY = 'candidates.dismissed'
@@ -125,7 +126,7 @@ export function createActivate(deps: WorkerDeps): (orca: OrcaWorkerApi) => void 
       if (!orca.host.has('statusBar.update')) return
       void orca.host.call('statusBar.update', { id: STATUS_ID, text, tone, tooltip }).catch(() => undefined)
     }
-    const idleBar = (): void => setBar(IDLE_TEXT, 'neutral', '模型配置切换：点击打开面板')
+    const idleBar = (): void => setBar(IDLE_TEXT, 'neutral', '非官方 · 模型配置切换：点击打开面板')
 
     const notify = (title: string, body: string): void => {
       if (!orca.host.has('notifications.show')) return
@@ -145,10 +146,10 @@ export function createActivate(deps: WorkerDeps): (orca: OrcaWorkerApi) => void 
       const ok = total - failed
       if (failed > 0) {
         setBar(`切换 ✗ ${failed}/${total}`, 'danger', `${job.profile}：${ok} 台成功，${failed} 台失败`)
-        notify('Claude 配置切换未全部成功', `${job.profile}：${ok} 台成功，${failed} 台失败`)
+        notify('模型配置切换未全部成功', `${job.profile}：${ok} 台成功，${failed} 台失败`)
       } else {
         setBar(`切换 ✓ ${total}/${total}`, 'success', `已切换到 ${job.profile}`)
-        notify('Claude 配置切换完成', `${total} 台已切换到 ${job.profile}；重载 Claude Code 后生效`)
+        notify('模型配置切换完成', `${total} 台已切换到 ${job.profile}；重载 Claude Code 后生效`)
       }
       orca.log(`job ${job.id}: ${job.profile} -> ${ok}/${total} ok, ${failed} failed`)
       void rememberJob(job).catch(() => undefined)
@@ -424,13 +425,13 @@ export function createActivate(deps: WorkerDeps): (orca: OrcaWorkerApi) => void 
     }))
 
     // ---- switching ---------------------------------------------------------------------------
-    orca.panels.handle('cs.switch.start', async ({ names, profile, preserveRemote, applyProtected, verify }) => ({
-      job: await jobs.start(Array.isArray(names) ? names : [], profile, preserveRemote, { applyProtected, verify })
+    orca.panels.handle('cs.switch.start', async ({ names, profile, preserveRemote, applyProtected, verify, approveKey }) => ({
+      job: await jobs.start(Array.isArray(names) ? names : [], profile, preserveRemote, { applyProtected, verify, approveKey })
     }))
     orca.panels.handle('cs.job.get', async (input) => ({ job: jobs.get(input?.jobId) }))
     orca.panels.handle('cs.job.cancel', async ({ jobId }) => ({ ok: jobs.cancel(jobId) }))
 
-    orca.panels.handle('cs.switch.preview', async ({ names, profile: profileName, preserveRemote, applyProtected }) => {
+    orca.panels.handle('cs.switch.preview', async ({ names, profile: profileName, preserveRemote, applyProtected, approveKey }) => {
       const config = await store.load()
       const profile = config.profiles[profileName]
       if (!profile) throw new Error(`没有这个模板：${profileName}`)
@@ -440,7 +441,7 @@ export function createActivate(deps: WorkerDeps): (orca: OrcaWorkerApi) => void 
       const items = await pool(nodes, config.options.concurrency, async (node) => {
         try {
           const raw = (await runOn(node, { action: 'show', root: node.remoteHome }, config)) as RawShow
-          return buildPreview(node.name, raw, profile, preserve, skip)
+          return buildPreview(node.name, raw, profile, preserve, skip, approveKey === true)
         } catch (error) {
           return failedPreview(node.name, message(error))
         }
@@ -581,21 +582,15 @@ export function createActivate(deps: WorkerDeps): (orca: OrcaWorkerApi) => void 
       const dir = deps.legacyDir()
       const file = path.join(dir, 'config.json')
       const text = await readTextIfPresent(file)
-      if (text === null) return { path: file, found: false, nodes: [], profiles: [], secrets: 0 }
+      if (text === null) return { path: file, found: false, nodes: [], profiles: [], keyStore: false }
       const parsed = parseLegacyConfig(text)
-      let secrets = 0
-      let error: string | undefined
-      try {
-        secrets = Object.keys(await deps.decryptSecrets(path.join(dir, 'secrets.dpapi'))).length
-      } catch (failure) {
-        error = failure instanceof Error ? failure.message : String(failure)
-      }
+      // The key store is another application's DPAPI-protected secrets. The preview only looks
+      // at whether the file is there: it is decrypted by the import alone, and only when the
+      // person ticks "同时迁移 API Key".
+      const keyStore = await fileExists(path.join(dir, 'secrets.dpapi'))
       return {
         path: file,
         found: true,
-        // Left out when there is none: a key whose value is `undefined` is not JSON, and the
-        // bridge refuses such an answer.
-        ...(error ? { error } : {}),
         nodes: parsed.nodes.map((node) => node.name),
         profiles: await Promise.all(Object.entries(parsed.profiles).map(async ([name, profile]) => {
           const env = isPlainObject(profile.settings.env) ? profile.settings.env : {}
@@ -606,7 +601,7 @@ export function createActivate(deps: WorkerDeps): (orca: OrcaWorkerApi) => void 
             hasSecret: Boolean(await store.secret(name))
           }
         })),
-        secrets
+        keyStore
       }
     }
 
@@ -637,7 +632,9 @@ export function createActivate(deps: WorkerDeps): (orca: OrcaWorkerApi) => void 
         }
         if (addedNodes.length > 0 || addedProfiles.length > 0) await store.save(config)
         let secrets = 0
-        if (withSecrets) {
+        if (withSecrets === true) {
+          // The only place the standalone app's key store is decrypted: the person ticked the
+          // box and pressed import.
           const keys = await deps.decryptSecrets(path.join(dir, 'secrets.dpapi'))
           for (const [name, value] of Object.entries(keys)) {
             if (!config.profiles[name]) continue
