@@ -77,6 +77,11 @@ declare module 'orca' {
     }
     'cs.profile.delete': { input: { name: string }; output: StateView }
     /**
+     * Puts a template in the holding shelf, or takes it back out. Nothing else changes: the
+     * template and its key stay, and nodes already on it are still recognised.
+     */
+    'cs.profile.shelve': { input: { name: string; shelved: boolean }; output: StateView }
+    /**
      * Saves a node's current settings.json as a new profile, without its key. Its hooks,
      * statusLine and modelSettings come along only when `includeProtected` says so.
      */

@@ -227,6 +227,13 @@ try {
 
   await clickText('.node-row .node-head', 'erp-box')
   check(await exists('.node-row.is-expanded .kv'), 'a node opens to show its whole config')
+  check(
+    await js(
+      `(() => { const kv = document.querySelector('.node-row.is-expanded .kv'); const row = (label) => { const dt = [...kv.querySelectorAll('dt')].find((el) => el.textContent === label); return dt ? dt.nextElementSibling.textContent : '' }; return row('Opus 档') === '—' && row('Sonnet 档') === '—' && row('Haiku 档') === 'DeepSeek-Flash[1m]' })()`
+    ),
+    'the node says what the names Opus, Sonnet and Haiku resolve to'
+  )
+  check(await js(`document.querySelector('.node-row.is-expanded .node-note').textContent.includes('没有设置 Opus 档')`), 'a node with no Opus name says so')
   await sleep(400)
   await shot('02-detail')
 
@@ -259,6 +266,8 @@ try {
   await clickText('.pick', 'erp-box')
   await clickText('.pick', 'asset-box')
   check((await count('.pick.is-checked')) === 2, 'two nodes are ticked')
+  check((await js(`getComputedStyle(document.querySelector('.tpl-grid')).gridTemplateColumns.split(' ').length`)) === 2, 'four templates sit two by two, with no card left alone')
+  check(await js(`[...document.querySelectorAll('.tpl-card .tpl-sub')].some((el) => el.textContent.includes('默认 glm-5.4[1m]'))`), 'a template card says which model its chats run by default')
   // The template carries hooks and a status line; they are not applied unless asked for.
   check(await exists('[data-act="toggle-apply-protected"]'), 'a template with hooks offers the choice to apply them')
   await click('[data-act="toggle-verify"]')
@@ -270,6 +279,12 @@ try {
   await click('[data-act="open-confirm"]')
   await waitFor(`document.querySelectorAll('.modal .diff').length === 2`, 'the preview of both nodes')
   check((await count('.diff-row.is-changed')) > 0, 'the preview marks what changes')
+  check(
+    await js(
+      `[...document.querySelectorAll('.diff-row')].some((el) => el.querySelector('.diff-label').textContent === 'Opus 档' && el.classList.contains('is-changed') && el.querySelector('.diff-to').textContent === 'glm-5.4[1m]')`
+    ),
+    'the preview says what the Opus name will point to, since Orca starts chats with that name'
+  )
   check(await js(`[...document.querySelectorAll('.diff-more')].some((el) => el.textContent.includes('hooks') && el.textContent.includes('不应用'))`), 'the preview says the template\'s hooks are not applied')
   check(await js(`[...document.querySelectorAll('.diff-more')].some((el) => el.textContent.includes('.claude.json 不修改'))`), 'the preview says .claude.json is left alone')
   await sleep(300)
@@ -366,7 +381,7 @@ try {
 
   // ---- templates --------------------------------------------------------------------------
   await clickText('.tab', '模板')
-  await waitFor(`document.querySelectorAll('.tpl-row').length === 4`, 'the template list')
+  await waitFor(`document.querySelectorAll('[data-ref="list"] > .tpl-row').length === 4`, 'the templates in use')
   await click('[data-act="new-template"]')
   await type('form[data-form="template"] [name="name"]', 'fresh')
   await type('form[data-form="template"] [name="baseUrl"]', 'https://fresh.example.com/v1')
@@ -389,17 +404,92 @@ try {
   await click('[data-act="confirm-modal"]')
   await waitFor(`![...document.querySelectorAll('.tpl-row')].some((el) => el.textContent.includes('fresh'))`, 'the template to be deleted')
 
+  await clickText('.tpl-row', 'minimax-scale')
+  check(await js(`[...document.querySelectorAll('[data-ref="tpl-slots-hint"] .form-hint')].some((el) => el.textContent.includes('没有 Opus 档'))`), 'a template with no Opus name is warned about')
+
   await clickText('.tpl-row', 'kimi')
+  check((await js(`document.querySelector('form[data-form="template"] [name="opus"]').value`)) === 'k3.1-pro[1m]', 'the editor shows what the Opus name runs')
+  await type('form[data-form="template"] [name="sonnet"]', 'k3-alt[1m]')
+  check(
+    (await js(`JSON.parse(document.querySelector('form[data-form="template"] [name="json"]').value).env.ANTHROPIC_DEFAULT_SONNET_MODEL`)) === 'k3-alt[1m]',
+    'typing a name writes it into the JSON'
+  )
   await type('form[data-form="template"] [name="baseUrl"]', 'https://new.example.com/api')
   check(await js(`document.querySelector('form[data-form="template"] [name="json"]').value.includes('https://new.example.com/api')`), 'typing the Base URL writes it into the JSON')
   await type('form[data-form="template"] [name="json"]', '{ not json')
   check(await exists('.field-error'), 'broken JSON is reported')
   await type('form[data-form="template"] [name="json"]', '{"env":{"ANTHROPIC_BASE_URL":"https://new.example.com/api","ANTHROPIC_API_KEY":"{{SECRET}}"},"model":"k2"}')
+  check((await js(`document.querySelector('form[data-form="template"] [name="opus"]').value`)) === '', 'a name removed in the JSON leaves the field above it')
+  check((await js(`document.querySelector('form[data-form="template"] [name="model"]').value`)) === 'k2', 'the model typed in the JSON fills the field above it')
+  check(await js(`[...document.querySelectorAll('[data-ref="tpl-slots-hint"] .form-hint')].some((el) => el.textContent.includes('没有 Opus 档'))`), 'and the editor says the Opus name is missing')
+  await click('form[data-form="template"] [data-act="slot-from-model"]')
+  check((await js(`document.querySelector('form[data-form="template"] [name="opus"]').value`)) === 'k2', 'one click makes the default model the same as the model')
   await type('form[data-form="template"] [name="secret"]', 'sk-typed-in-the-form')
   await sleep(200)
   await shot('07-template')
   await click('form[data-form="template"] [data-submit="save"]')
   await waitFor(`[...document.querySelectorAll('.tpl-row')].some((el) => el.textContent.includes('k2'))`, 'the saved template to show its new model')
+
+  // ---- templates: the holding shelf -------------------------------------------------------------------------
+  // One template is shelved from the start. The shelf is folded, so it takes no room.
+  check((await js(`document.querySelector('.shelf-head').getAttribute('aria-expanded')`)) === 'false', 'the holding shelf starts folded')
+  check((await js(`Math.round(document.querySelector('.shelf .fold').getBoundingClientRect().height)`)) === 0, 'and takes no room')
+  check(await js(`![...document.querySelectorAll('[data-ref="list"] > .tpl-row')].some((el) => el.textContent.includes('retired'))`), 'a shelved template is not among those in use')
+  check((await js(`document.querySelector('.shelf-count').textContent`)) === '1', 'the shelf counts it')
+  await js(`document.querySelector('.shelf').scrollIntoView({ block: 'center' })`)
+  await sleep(300)
+  await shot('07b-shelf')
+  await click('.shelf-head')
+  await sleep(400)
+  check(
+    await js(`[...document.querySelectorAll('[data-ref="shelf-list"] .tpl-row')].some((el) => el.textContent.includes('retired') && el.textContent.includes('已暂存'))`),
+    'opening the shelf shows it, marked as shelved'
+  )
+  await shot('07c-shelf-open')
+
+  // Its editor says it is shelved, and takes it back into use from there.
+  await clickText('[data-ref="shelf-list"] .tpl-row', 'retired')
+  check(await exists('.shelf-note'), 'the editor of a shelved template says so')
+  await click('.shelf-note [data-act="unshelve-template"]')
+  await waitFor(`[...document.querySelectorAll('[data-ref="list"] > .tpl-row')].some((el) => el.textContent.includes('retired'))`, 'the template to come back into use')
+  check(!(await exists('.shelf-note')), 'and the note goes once it is back in use')
+  check(!(await exists('.shelf-head')), 'with nothing shelved the shelf is not shown')
+
+  // Back to the shelf from its row; then a template that nodes are on.
+  await click('[data-act="shelve-template"][data-name="retired"]')
+  await waitFor(`!!document.querySelector('[data-act="unshelve-template"][data-name="retired"]')`, 'the template to go back to the shelf')
+  await click('[data-act="shelve-template"][data-name="minimax-scale"]')
+  await waitFor(`!!document.querySelector('[data-act="unshelve-template"][data-name="minimax-scale"]')`, 'a template that nodes are on to be shelved')
+  check((await js(`document.querySelector('.shelf-count').textContent`)) === '2', 'the shelf counts both')
+  check(
+    await js(`[...document.querySelectorAll('[data-ref="shelf-list"] .tpl-row')].find((el) => el.textContent.includes('minimax-scale')).textContent.includes('台还在用')`),
+    'and says how many nodes still run a shelved one'
+  )
+
+  // The overview keeps a shelved template on its chart while nodes are on it; one nobody runs is left off.
+  await clickText('.tab', '总览')
+  await waitFor(`document.querySelectorAll('.node-row').length >= 6`, 'the overview')
+  check(
+    await js(`[...document.querySelectorAll('.legend-chip.is-shelved')].some((el) => el.textContent.includes('minimax-scale') && el.textContent.includes('暂存'))`),
+    'the overview keeps a shelved template on the chart while nodes are on it, and marks it'
+  )
+  check(await js(`[...document.querySelectorAll('.group')].some((el) => el.querySelector('.group-name .badge')?.textContent === '已暂存')`), 'its group says so too')
+  check(await js(`[...document.querySelectorAll('.legend-chip')].every((el) => !el.textContent.includes('retired'))`), 'a shelved template nobody runs is left off the chart')
+  await sleep(500)
+  await shot('01b-shelved')
+
+  // The switch tab offers only templates in use.
+  await clickText('.tab', '切换')
+  check(await js(`[...document.querySelectorAll('.tpl-card')].every((el) => !el.textContent.includes('minimax-scale'))`), 'the switch tab no longer offers it')
+  check((await count('.tpl-card')) === 4, 'and lists the four still in use')
+
+  await clickText('.tab', '模板')
+  await click('[data-act="unshelve-template"][data-name="minimax-scale"]')
+  await waitFor(`[...document.querySelectorAll('[data-ref="list"] > .tpl-row')].some((el) => el.textContent.includes('minimax-scale'))`, 'the template to come back into use')
+  check((await js(`document.querySelector('.shelf-count').textContent`)) === '1', 'only the first one is left in the shelf')
+  await click('.shelf-head')
+  await sleep(350)
+  check((await js(`document.querySelector('.shelf-head').getAttribute('aria-expanded')`)) === 'false', 'the shelf folds again')
 
   // ---- backups ----------------------------------------------------------------------------
   await clickText('.tab', '备份')

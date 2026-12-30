@@ -225,6 +225,7 @@ export function createJobs(deps: JobsDeps): {
     const config = await deps.loadConfig()
     const profile = config.profiles[profileName]
     if (!profile) throw new Error(`没有这个模板：${profileName}`)
+    if (profile.shelved === true) throw new Error(`模板 ${profileName} 在暂存夹里：先到“模板”页恢复使用`)
     const nodes = pickNodes(config, names)
     const secret = await deps.secret(profileName)
     const preserve = preserveRemote ?? config.options.preserveRemote

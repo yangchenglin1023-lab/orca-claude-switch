@@ -86,6 +86,52 @@ export function profileModel(profile: ProfileView): string {
   return effectiveModel(profile.settings.env, profile.settings.model)
 }
 
+/** The setting behind each of the three names Orca starts its chats with. */
+export const SLOT_KEYS = {
+  opus: 'ANTHROPIC_DEFAULT_OPUS_MODEL',
+  sonnet: 'ANTHROPIC_DEFAULT_SONNET_MODEL',
+  haiku: 'ANTHROPIC_DEFAULT_HAIKU_MODEL'
+} as const
+export type SlotName = keyof typeof SLOT_KEYS
+export type Slots = Record<SlotName, string>
+
+export const SLOT_LABEL: Record<SlotName, string> = { opus: 'Opus 档', sonnet: 'Sonnet 档', haiku: 'Haiku 档' }
+
+/** What a template's Opus, Sonnet and Haiku names resolve to; '' for a name it does not set. */
+export function templateSlots(profile: ProfileView): Slots {
+  const env = (profile.settings.env ?? {}) as Record<string, unknown>
+  const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
+  return {
+    opus: text(env[SLOT_KEYS.opus]),
+    sonnet: text(env[SLOT_KEYS.sonnet]),
+    haiku: text(env[SLOT_KEYS.haiku])
+  }
+}
+
+/**
+ * The model an Orca chat lands on for this account when it runs the default: Claude Code's
+ * "Default (recommended)" is the Opus name, and Orca marks that model as the default one.
+ */
+export function chatDefault(profile: ProfileView): string {
+  return templateSlots(profile).opus || profileModel(profile)
+}
+
+export function baseUrlOf(profile: ProfileView): string {
+  const env = (profile.settings.env ?? {}) as Record<string, unknown>
+  return typeof env.ANTHROPIC_BASE_URL === 'string' ? env.ANTHROPIC_BASE_URL : ''
+}
+
+/** "默认 glm-5.4[1m] · open.bigmodel.cn": what a template's chats run, and where it points. */
+export function templateSummary(profile: ProfileView): string {
+  return `默认 ${chatDefault(profile) || '未指定模型'} · ${hostOf(baseUrlOf(profile)) || '未设置 Base URL'}`
+}
+
+/** "Opus glm-5.4[1m] · Sonnet glm-5.3[1m] · Haiku glm-5.3-flash[1m]", the names a template leaves out skipped. */
+export function slotsLine(slots: Partial<Slots>): string {
+  const parts = (Object.keys(SLOT_KEYS) as SlotName[]).flatMap((name) => (slots[name] ? [`${SLOT_LABEL[name]} ${slots[name]}`] : []))
+  return parts.join(' · ')
+}
+
 export function shorten(text: string, max = 160): string {
   const flat = text.replace(/\s+/g, ' ').trim()
   return flat.length > max ? `${flat.slice(0, max)}…` : flat
@@ -175,6 +221,8 @@ export type Slice = {
   /** The template's place in the list (0-based): its colour follows it. -1 when it has none. */
   slot: number
   names: string[]
+  /** A template in the holding shelf. It has a slice only while nodes are still on it. */
+  shelved: boolean
 }
 
 /** How many templates get a colour of their own; the rest share one grey. */
@@ -200,31 +248,63 @@ export function slices(nodes: readonly Node[], profiles: readonly ProfileView[],
     else byKey.set(key, [node.name])
   }
   const out: Slice[] = []
-  const folded: Slice = { key: 'tpl:other', kind: 'template', label: '其他模板', sub: `${profiles.length - SERIES_SLOTS} 个模板`, slot: -1, names: [] }
+  const folded: Slice = { key: 'tpl:other', kind: 'template', label: '其他模板', sub: `${profiles.length - SERIES_SLOTS} 个模板`, slot: -1, names: [], shelved: false }
   profiles.forEach((profile, index) => {
     const key = `tpl:${profile.name}` as BucketKey
     const names = byKey.get(key) ?? []
+    const shelved = profile.shelved === true
     if (index >= SERIES_SLOTS) {
       folded.names.push(...names)
+      if (shelved) folded.shelved = true
       return
     }
-    const env = (profile.settings.env ?? {}) as Record<string, unknown>
-    const baseUrl = typeof env.ANTHROPIC_BASE_URL === 'string' ? env.ANTHROPIC_BASE_URL : ''
+    // A template in the holding shelf is not in use: it has no slice unless nodes are still on it.
+    if (shelved && names.length === 0) return
     out.push({
       key,
       kind: 'template',
       label: profile.name,
-      sub: `${profileModel(profile) || '未指定模型'} · ${hostOf(baseUrl) || '未设置 Base URL'}`,
+      sub: `默认 ${chatDefault(profile) || '未指定模型'} · ${hostOf(baseUrlOf(profile)) || '未设置 Base URL'}`,
       slot: index,
-      names
+      names,
+      shelved
     })
   })
   if (profiles.length > SERIES_SLOTS) out.push(folded)
-  const rest = OTHER_SLICES.map((item) => ({ ...item, slot: -1, names: byKey.get(item.key) ?? [] }))
-  // What needs attention first (failures before nodes that are merely empty), then the
-  // templates, then the rest.
-  const first = (kind: SliceKind): number => (kind === 'bad' ? 0 : kind === 'missing' ? 1 : 2)
-  return [...rest.filter((slice) => first(slice.kind) < 2).sort((a, b) => first(a.kind) - first(b.kind)), ...out, ...rest.filter((slice) => first(slice.kind) === 2)]
+  const rest = OTHER_SLICES.map((item): Slice => ({ ...item, slot: -1, names: byKey.get(item.key) ?? [], shelved: false }))
+  // What needs attention first: failures, then nodes that are merely empty, then nodes still on
+  // a shelved template (the account is not paid for); then the templates in use, then the rest.
+  const rank = (slice: Slice): number => {
+    if (slice.kind === 'bad') return 0
+    if (slice.kind === 'missing') return 1
+    if (slice.shelved) return 2
+    return 3
+  }
+  const ranked = [...out, ...rest].map((slice, order) => ({ slice, order }))
+  ranked.sort((a, b) => rank(a.slice) - rank(b.slice) || a.order - b.order)
+  return ranked.map((item) => item.slice)
+}
+
+/** The templates a switch may start from: those not in the holding shelf. */
+export function activeProfiles(view: { profiles: ProfileView[] } | null | undefined): ProfileView[] {
+  return (view?.profiles ?? []).filter((profile) => profile.shelved !== true)
+}
+
+/** The templates in the holding shelf, in their list order. */
+export function shelvedProfiles(view: { profiles: ProfileView[] } | null | undefined): ProfileView[] {
+  return (view?.profiles ?? []).filter((profile) => profile.shelved === true)
+}
+
+/**
+ * The template a node is on, as `templateLine` names it. A template in the holding shelf is
+ * said to be: its nodes still run it, but no switch may put more there.
+ */
+export function nodeTemplate(status: NodeStatus | undefined, view: { profiles: ProfileView[] } | null | undefined): ReturnType<typeof templateLine> {
+  const line = templateLine(status)
+  if (!line || !status?.matchedProfile) return line
+  return view?.profiles.find((profile) => profile.name === status.matchedProfile)?.shelved === true
+    ? { text: `${line.text}（已暂存）`, tone: 'warning', exact: line.exact }
+    : line
 }
 
 /** The nodes a filter and a search string leave in, in list order. */

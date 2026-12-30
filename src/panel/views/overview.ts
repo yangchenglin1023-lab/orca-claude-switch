@@ -1,8 +1,8 @@
 // 总览: what every node runs now. The distribution says how the nodes split between templates;
 // under it they are grouped by what they are on, and a group or a single node can be switched
 // from here, straight to the preview, without going through the switch tab.
-import { html, patch, reconcile, text, type Raw } from '../dom.ts'
-import { allNodes, slices, statusKind, statusLine, templateLine, timeAgo, visibleNodes, type Filter, type Slice, type StatusKind } from '../format.ts'
+import { html, patch, reconcile, text, type Markup, type Raw } from '../dom.ts'
+import { allNodes, nodeTemplate, slices, statusKind, statusLine, timeAgo, visibleNodes, type Filter, type Slice, type StatusKind } from '../format.ts'
 import { icon } from '../icons.ts'
 import type { Node, NodeStatus } from '../../model.ts'
 import type { State, Store } from '../store.ts'
@@ -33,6 +33,15 @@ function detail(store: Store, node: Node, status: NodeStatus | undefined): Raw {
     { label: '主机', value: `${status.hostname ?? ''}${status.user ? `（${status.user}）` : ''}` },
     { label: 'Base URL', value: status.baseUrl || '—', code: true },
     { label: '模型', value: status.model || '—' },
+    // Orca starts a chat with one of these names, so after a switch the same chat runs whatever
+    // the name points to now; Claude Code's "Default (recommended)" is the Opus one.
+    ...(status.slots
+      ? ([
+          { label: 'Opus 档', value: status.slots.opus || '—', tone: status.slots.opus ? ('ok' as const) : ('warn' as const), code: true },
+          { label: 'Sonnet 档', value: status.slots.sonnet || '—', code: true },
+          { label: 'Haiku 档', value: status.slots.haiku || '—', code: true }
+        ] satisfies KvRow[])
+      : []),
     { label: '凭据', value: status.credential ?? '—', tone: status.credentialType ? ('ok' as const) : ('warn' as const) }
   ]
   if (status.credentialType === 'ANTHROPIC_API_KEY') {
@@ -56,15 +65,24 @@ function detail(store: Store, node: Node, status: NodeStatus | undefined): Raw {
   }
   if (status.path) rows.push({ label: '路径', value: status.path, code: true })
   if (status.durationMs !== undefined) rows.push({ label: '耗时', value: `${status.durationMs} 毫秒` })
-  return html`${kv(rows)}${actions}`
+  const slots = status.slots
+  return html`${kv(rows)}${slots ? html`<div class="node-note">${slotsNote(slots)}</div>` : ''}${actions}`
+}
+
+/** What the three names mean for someone who switches accounts and then reloads a chat. */
+function slotsNote(slots: NonNullable<NodeStatus['slots']>): Markup {
+  if (!slots.opus) {
+    return '没有设置 Opus 档：Claude Code 的“默认（推荐）”会落到它内置的模型上，第三方账号用不了。到“模板”页给这个账号补上 Opus 档。'
+  }
+  return html`Orca 的对话页按档位名启动，选择器里标“默认”的是 <b>Opus 档</b>。切换账号后重载对话，同一个档位就指向新账号的模型。`
 }
 
 function row(store: Store, node: Node, kind: StatusKind): Raw {
   const { S } = store
   const status = S.statuses[node.name]
   // The group says which template the node is on; the badge only says when that is not the
-  // whole story (another model, another key).
-  const template = templateLine(status)
+  // whole story (another model, another key, a template in the holding shelf).
+  const template = nodeTemplate(status, S.view)
   const names = JSON.stringify([node.name])
   return html`
     <div class="node-head" data-act="expand" data-name="${node.name}">
@@ -93,8 +111,8 @@ function groupShell(slice: Slice): Raw {
     <header class="group-head">
       ${swatch(slice)}
       <span class="group-main">
-        <span class="group-name">${slice.label}</span>
-        <span class="group-sub">${slice.sub}</span>
+        <span class="group-name"><span>${slice.label}</span>${slice.shelved ? badge('已暂存', 'warning') : ''}</span>
+        <span class="group-sub" title="${slice.shelved ? '这个模板在暂存夹里，这些节点还在用它' : ''}">${slice.shelved ? '在暂存夹里，这些节点还在用它 · ' : ''}${slice.sub}</span>
       </span>
       <span class="group-count" data-ref="count"></span>
       ${NO_SWITCH.includes(slice.kind)
@@ -108,7 +126,7 @@ function groupShell(slice: Slice): Raw {
 
 function segment(slice: Slice, total: number): Raw {
   const share = total > 0 ? Math.round((slice.names.length / total) * 100) : 0
-  const tip = `${slice.label} · ${slice.names.length} 台 · ${share}%`
+  const tip = `${slice.label}${slice.shelved ? '（已暂存）' : ''} · ${slice.names.length} 台 · ${share}%`
   return html`<button
     type="button"
     class="seg-btn"
@@ -123,7 +141,7 @@ function segment(slice: Slice, total: number): Raw {
 
 /** What a legend chip is made of; the chip itself is the row `reconcile` keeps. */
 function legendChip(slice: Slice): Raw {
-  return html`${swatch(slice)}<span class="legend-name">${slice.label}</span><span class="legend-count">${slice.names.length}</span>`
+  return html`${swatch(slice)}<span class="legend-name">${slice.label}</span>${slice.shelved ? html`<span class="legend-flag" title="在暂存夹里：不再参与切换，这些节点还在用它">暂存</span>` : ''}<span class="legend-count">${slice.names.length}</span>`
 }
 
 export function mountOverview(root: HTMLElement, store: Store): () => void {
@@ -184,7 +202,7 @@ export function mountOverview(root: HTMLElement, store: Store): () => void {
       (slice, index) =>
         `seg is-${slice.kind} ${S.filter === slice.key ? 'is-on' : ''} ${S.filter !== 'all' && S.filter !== slice.key ? 'is-dim' : ''} ${
           index === 0 ? 'is-first' : ''
-        } ${index === inBar.length - 1 ? 'is-last' : ''}`,
+        } ${index === inBar.length - 1 ? 'is-last' : ''} ${slice.shelved ? 'is-shelved' : ''}`,
       (slice) => ({ 'aria-pressed': String(S.filter === slice.key) }),
       (slice) => `--seg:${seriesVar(slice)};--seg-ink:${seriesInk(slice)};flex-grow:${slice.names.length}`
     )
@@ -193,7 +211,7 @@ export function mountOverview(root: HTMLElement, store: Store): () => void {
       all.filter((slice) => slice.kind === 'template' || slice.names.length > 0),
       (slice) => slice.key,
       legendChip,
-      (slice) => `legend-chip ${S.filter === slice.key ? 'is-on' : ''}`,
+      (slice) => `legend-chip ${S.filter === slice.key ? 'is-on' : ''} ${slice.shelved ? 'is-shelved' : ''}`,
       (slice) => ({
         role: 'button',
         tabindex: '0',

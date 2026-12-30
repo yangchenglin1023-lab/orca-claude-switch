@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "claude-switch",
   "name": "Unofficial Model Config Switch for Claude Code",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Unofficial third-party tool for Claude Code; not affiliated with or endorsed by Anthropic. Switch Claude Code's model configuration (Base URL, model, API key) on this computer and many SSH servers from Orca's sidebar: templates, parallel switching, a preview of what changes, automatic backup and rollback. 非官方的 Claude Code 第三方工具，与 Anthropic 无关，未获其认可。在 Orca 侧边栏里批量切换本机与多台 SSH 服务器上 Claude Code 的模型配置（Base URL、模型、API Key）：模板管理、并行切换、变更预览、自动备份与一键回滚。",
   "author": {
     "name": "yangchenglin1023-lab",

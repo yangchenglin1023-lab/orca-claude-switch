@@ -9,7 +9,7 @@
 // plugin.request goes to POST /__request, and what the worker posts goes out on /__events.
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -53,6 +53,7 @@ const PROFILES = {
       env: {
         ANTHROPIC_AUTH_TOKEN: '{{SECRET}}',
         ANTHROPIC_BASE_URL: 'https://open.bigmodel.cn/api/anthropic',
+        ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.4[1m]',
         ANTHROPIC_DEFAULT_HAIKU_MODEL: 'glm-5.3-flash[1m]',
         ANTHROPIC_DEFAULT_SONNET_MODEL: 'glm-5.3[1m]',
         CLAUDE_CODE_AUTO_COMPACT_WINDOW: '1000000',
@@ -78,6 +79,22 @@ const PROFILES = {
 // a digest of their key, which is the only way to tell the two apart.
 PROFILES['glm-spare'] = { ...PROFILES.glm, settings: structuredClone(PROFILES.glm.settings) }
 
+// An account not paid for this month: kept in the holding shelf, so it is offered nowhere a
+// switch starts until it is taken back out on the templates tab.
+PROFILES.retired = {
+  credentialKey: 'ANTHROPIC_AUTH_TOKEN',
+  settings: {
+    env: {
+      ANTHROPIC_AUTH_TOKEN: '{{SECRET}}',
+      ANTHROPIC_BASE_URL: 'https://retired.example.com/anthropic',
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'old-pro[1m]',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'old[1m]'
+    },
+    model: 'old[1m]'
+  },
+  shelved: true
+}
+
 const digest = (value) => createHash('sha256').update(String(value)).digest('hex')
 
 /** What each node has now; a switch rewrites it, so the next read shows the result. */
@@ -93,6 +110,9 @@ function initialNodes() {
     credential_type: 'ANTHROPIC_AUTH_TOKEN',
     credential_hash: digest('tok-fixture-minimax'),
     effort_level: '',
+    opus_model: '',
+    sonnet_model: '',
+    haiku_model: 'DeepSeek-Flash[1m]',
     context: '',
     hooks_present: true,
     env_keys: ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_MODEL'],
@@ -123,6 +143,9 @@ function initialNodes() {
     credential_type: 'ANTHROPIC_AUTH_TOKEN',
     credential_hash: digest('tok-fixture-glm'),
     effort_level: 'xhigh',
+    opus_model: 'glm-5.4[1m]',
+    sonnet_model: 'glm-5.3[1m]',
+    haiku_model: 'glm-5.3-flash[1m]',
     context: '',
     hooks_present: true,
     env_keys: ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL'],
@@ -159,6 +182,9 @@ function initialNodes() {
       credential_hash: '',
       credential_type: '',
       effort_level: '',
+      opus_model: '',
+      sonnet_model: '',
+      haiku_model: '',
       context: '',
       hooks_present: false,
       env_keys: [],
@@ -197,7 +223,8 @@ export async function startPreview({ port = 0 } = {}) {
     kimi: 'sk-fixture-kimi',
     glm: 'tok-fixture-glm',
     'glm-spare': 'tok-fixture-glm-spare',
-    'minimax-scale': 'tok-fixture-minimax'
+    'minimax-scale': 'tok-fixture-minimax',
+    retired: 'tok-fixture-retired'
   }
   let nodes = initialNodes()
   const backups = new Map()
@@ -268,6 +295,9 @@ export async function startPreview({ port = 0 } = {}) {
         credential_type: credential,
         credential_hash: digest(payload.settings.env[credential]),
         effort_level: settings.effortLevel ?? '',
+        opus_model: String(settings.env.ANTHROPIC_DEFAULT_OPUS_MODEL ?? ''),
+        sonnet_model: String(settings.env.ANTHROPIC_DEFAULT_SONNET_MODEL ?? ''),
+        haiku_model: String(settings.env.ANTHROPIC_DEFAULT_HAIKU_MODEL ?? ''),
         hooks_present: Boolean(settings.hooks),
         env_keys: Object.keys(settings.env).sort(),
         api_key_approved: credential === 'ANTHROPIC_API_KEY',
@@ -493,7 +523,10 @@ window.orca = {
     close: () =>
       new Promise((resolve) => {
         for (const client of clients) client.end()
-        server.close(resolve)
+        server.close(() => {
+          // The fixture files are worth nothing once the server is gone.
+          rm(dir, { recursive: true, force: true }).catch(() => undefined).finally(resolve)
+        })
       })
   }
 }

@@ -180,6 +180,13 @@ test('a switch fails before it starts when the template, its key or a node is mi
   assert.equal(h.jobs.get(), null)
 })
 
+test('a template in the holding shelf cannot be switched to', async () => {
+  const base = config()
+  const h = harness({ config: config({ profiles: { ...base.profiles, old: { ...base.profiles.kimi!, shelved: true } } }) })
+  await assert.rejects(() => h.jobs.start(['a'], 'old'), /暂存夹/)
+  assert.deepEqual(h.calls, [])
+})
+
 test('a node that fails is reported, and the others still switch', async () => {
   const h = harness({
     run: async (call) => {
@@ -317,6 +324,14 @@ test('refresh reads every node, names the profile it matches, and keeps failures
   const one = await h.jobs.refresh(['本机'])
   assert.deepEqual(one.map((status) => status.name), ['本机'])
   await assert.rejects(() => h.jobs.refresh(['zzz']), /没有这个节点/)
+
+  // A node says what the names Opus, Sonnet and Haiku resolve to; an older answer without them
+  // leaves the key out altogether (a key whose value is undefined is not JSON).
+  assert.equal('slots' in statuses[0]!, false)
+  const named = harness({ run: async () => ({ ...RAW_SHOW, opus_model: 'glm-5.4[1m]', sonnet_model: '', haiku_model: 'glm-5.3-flash[1m]' }) })
+  const [slotted] = await named.jobs.refresh(['a'])
+  assert.deepEqual(slotted!.slots, { opus: 'glm-5.4[1m]', sonnet: '', haiku: 'glm-5.3-flash[1m]' })
+  assert.ok(!JSON.stringify(slotted).includes('credential_hash'))
 })
 
 test('templates that differ only by their key are told apart by the key on the node', async () => {

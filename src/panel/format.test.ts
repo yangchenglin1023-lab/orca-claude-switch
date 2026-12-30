@@ -3,23 +3,31 @@ import { assert, test } from 'orca/testing'
 import type { Job, Node, NodeStatus } from '../model.ts'
 import type { HistoryEntry } from '../protocol.ts'
 import {
+  activeProfiles,
   allNodes,
   bucketOf,
   bytes,
   candidateLine,
+  chatDefault,
   errorLine,
   historyLine,
   jobProgress,
   nodeTarget,
+  nodeTemplate,
+  shelvedProfiles,
   shorten,
   slices,
+  slotsLine,
   statusKind,
   statusLine,
   templateLine,
+  templateSlots,
+  templateSummary,
   timeAgo,
   usageCount,
   visibleNodes
 } from './format.ts'
+import type { ProfileView } from '../model.ts'
 
 const node = (over: Partial<Node> = {}): Node => ({ name: 'a', host: '10.0.0.1', user: '', port: 0, identityFile: '', remoteHome: '', ...over })
 
@@ -123,7 +131,7 @@ test('every node is in one slice: the templates in their order, the problems fir
   )
   // A template's colour follows its place in the list, not how many nodes are on it.
   assert.deepEqual(all.filter((slice) => slice.kind === 'template').map((slice) => slice.slot), [0, 1])
-  assert.equal(all.find((slice) => slice.key === 'tpl:glm')?.sub, 'opus · open.bigmodel.cn')
+  assert.equal(all.find((slice) => slice.key === 'tpl:glm')?.sub, '默认 opus · open.bigmodel.cn')
   assert.equal(
     all.reduce((sum, slice) => sum + slice.names.length, 0),
     nodes.length
@@ -177,4 +185,77 @@ test('small things are shortened and counted', () => {
     candidateLine({ hostId: 'h', host: 'h', name: 'h', connected: true, known: true, projects: [{ name: 'p1', path: '/a' }, { name: 'p2', path: '/b' }] }),
     '2 个项目：p1、p2'
   )
+})
+
+test('a template says what each name resolves to, and which model its chats run by default', () => {
+  const glm: ProfileView = {
+    name: 'glm',
+    hasSecret: true,
+    credentialKey: 'ANTHROPIC_AUTH_TOKEN',
+    settings: {
+      env: {
+        ANTHROPIC_BASE_URL: 'https://open.bigmodel.cn/api/anthropic',
+        ANTHROPIC_DEFAULT_OPUS_MODEL: ' glm-5.4[1m] ',
+        ANTHROPIC_DEFAULT_SONNET_MODEL: 'glm-5.3[1m]'
+      },
+      model: 'glm-5.3[1m]'
+    }
+  }
+  assert.deepEqual(templateSlots(glm), { opus: 'glm-5.4[1m]', sonnet: 'glm-5.3[1m]', haiku: '' })
+  // Claude Code's "Default (recommended)" is the Opus name, so that is the default model, even
+  // though the template calls another one its model.
+  assert.equal(chatDefault(glm), 'glm-5.4[1m]')
+  assert.equal(templateSummary(glm), '默认 glm-5.4[1m] · open.bigmodel.cn')
+  assert.equal(slotsLine(templateSlots(glm)), 'Opus 档 glm-5.4[1m] · Sonnet 档 glm-5.3[1m]')
+  // Without an Opus name, the default is whatever the template calls its model.
+  const bare: ProfileView = { ...glm, name: 'bare', settings: { env: { ANTHROPIC_BASE_URL: 'https://x' }, model: 'm' } }
+  assert.equal(chatDefault(bare), 'm')
+  assert.equal(templateSummary(bare), '默认 m · x')
+  assert.equal(slotsLine(templateSlots(bare)), '')
+  // A value that is not text names no model.
+  assert.deepEqual(templateSlots({ ...glm, settings: { env: { ANTHROPIC_DEFAULT_OPUS_MODEL: 7 } } }), { opus: '', sonnet: '', haiku: '' })
+  // A template that names nothing has no default to show.
+  assert.equal(chatDefault({ ...glm, settings: { env: {} } }), '')
+})
+
+test('a template in the holding shelf is a slice only while nodes are still on it, and then comes first', () => {
+  const active: ProfileView = {
+    name: 'live',
+    hasSecret: true,
+    credentialKey: 'ANTHROPIC_API_KEY',
+    settings: { env: { ANTHROPIC_BASE_URL: 'https://live' }, model: 'm' }
+  }
+  const old: ProfileView = { ...active, name: 'old', settings: { env: { ANTHROPIC_BASE_URL: 'https://old' }, model: 'o' }, shelved: true }
+  const view = { profiles: [old, active] }
+  assert.deepEqual(activeProfiles(view).map((profile) => profile.name), ['live'])
+  assert.deepEqual(shelvedProfiles(view).map((profile) => profile.name), ['old'])
+  assert.deepEqual(activeProfiles(null), [])
+
+  const on = { baseUrl: 'https://old', matchedProfile: 'old' }
+  const onActive = { baseUrl: 'https://live', matchedProfile: 'live' }
+  // Nobody on it any more: it is not a slice at all.
+  const unused = slices([node({ name: 'b' })], view.profiles, { b: status({ name: 'b', ...onActive }) })
+  assert.deepEqual(unused.map((slice) => slice.key), ['bad', 'missing', 'tpl:live', 'custom', 'unknown'])
+  assert.equal(unused.every((slice) => slice.shelved === false), true)
+
+  // Nodes still on it: it keeps its colour, and comes before the templates in use (after outright
+  // failures and nodes without a config).
+  const used = slices([node({ name: 'a' }), node({ name: 'b' })], view.profiles, { a: status({ name: 'a', ...on }), b: status({ name: 'b', ...onActive }) })
+  assert.deepEqual(
+    used.map((slice) => [slice.key, slice.names, slice.shelved, slice.slot]),
+    [
+      ['bad', [], false, -1],
+      ['missing', [], false, -1],
+      ['tpl:old', ['a'], true, 0],
+      ['tpl:live', ['b'], false, 1],
+      ['custom', [], false, -1],
+      ['unknown', [], false, -1]
+    ]
+  )
+
+  // A node on it is said to be on a shelved template; without the templates nothing can be said.
+  assert.deepEqual(nodeTemplate(status({ name: 'a', ...on }), view), { text: 'old（已暂存）', tone: 'warning', exact: true })
+  assert.deepEqual(nodeTemplate(status({ name: 'b', ...onActive }), view), { text: 'live', tone: 'success', exact: true })
+  assert.deepEqual(nodeTemplate(status({ name: 'a', ...on }), null), { text: 'old', tone: 'success', exact: true })
+  assert.equal(nodeTemplate(undefined, view), null)
 })

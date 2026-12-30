@@ -1088,7 +1088,7 @@ kbd {
 }
 
 .legend-name {
-  max-width: 16ch;
+  max-width: 20ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1540,6 +1540,14 @@ kbd {
 .fold-inner {
   overflow: hidden;
   min-height: 0;
+  visibility: hidden;
+  /* Stays visible while it folds, so the collapse can be seen; shows at once when it opens. */
+  transition: visibility 0s linear var(--normal);
+}
+
+.fold.is-open .fold-inner {
+  visibility: visible;
+  transition-delay: 0s;
 }
 
 .quick {
@@ -1660,7 +1668,8 @@ kbd {
 
 .tpl-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  /* The view sets the column count from how many templates there are and how wide the panel is. */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 
@@ -1755,9 +1764,19 @@ kbd {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+
+/* A long name ends with an ellipsis instead of pushing the rest of the line away. */
+.tpl-name > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .tpl-sub {
+  display: block;
   color: var(--muted-fg);
   font-size: 11.5px;
   overflow: hidden;
@@ -1765,10 +1784,18 @@ kbd {
   white-space: nowrap;
 }
 
+/* On a card the line wraps rather than being cut: the default model is the point of it. */
+.tpl-card .tpl-sub {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
 .tpl-count {
+  flex: none;
   color: var(--muted-fg);
   font-size: 11px;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .pick-list {
@@ -1870,6 +1897,15 @@ kbd {
   border-radius: var(--radius);
   border: 1px solid var(--border);
   background: var(--card);
+}
+
+/* An option at its default shows one line only, so the list of defaults stays short. */
+.option.is-bare {
+  align-items: center;
+}
+
+.option.is-bare .option-title {
+  font-weight: 500;
 }
 
 .option-text {
@@ -2302,6 +2338,52 @@ kbd {
   font-size: 12px;
 }
 
+/* A note in a label: what the field is for, in a few words. */
+.label-note {
+  margin-left: 6px;
+  color: var(--muted-fg);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+/* A button that reads as part of a sentence. */
+.link-btn {
+  border: 0;
+  background: none;
+  padding: 0 2px;
+  color: var(--primary);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.link-btn:hover {
+  color: color-mix(in srgb, var(--primary) 80%, #fff 20%);
+}
+
+.input-row .btn {
+  flex: none;
+  height: auto;
+  min-height: 28px;
+  align-self: stretch;
+}
+
+/* What the three names mean, said once under a node's config. */
+.node-note {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted-fg);
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+
+.node-note b {
+  color: var(--fg);
+  font-weight: 600;
+}
+
 .form-hint .icon {
   margin-top: 1px;
 }
@@ -2433,6 +2515,157 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
+/* ---- the holding shelf: templates kept but no longer switched to --------------------------- */
+
+.row-act {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+}
+
+.row-act .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.tpl-row:hover .row-act,
+.row-act:focus-visible {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.shelf {
+  border: 1px dashed color-mix(in srgb, var(--border) 70%, var(--muted-fg) 30%);
+  border-radius: calc(var(--radius) + 2px);
+  background: color-mix(in srgb, var(--card) 55%, transparent);
+  animation: rise var(--normal) var(--ease) both;
+}
+
+.shelf-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 42px;
+  padding: 6px 10px 6px 12px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-weight: 600;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--fast) var(--ease);
+}
+
+.shelf-head:hover {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.shelf-head:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.shelf-head > .icon:first-child {
+  color: var(--muted-fg);
+}
+
+.shelf-count {
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--muted-fg);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.shelf-sub {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted-fg);
+  font-weight: 400;
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shelf-head .chev {
+  transition: transform var(--normal) var(--ease);
+}
+
+.shelf.is-open .shelf-head .chev {
+  transform: rotate(180deg);
+}
+
+.shelf .list {
+  padding: 2px 8px 8px;
+}
+
+.shelf .tpl-row {
+  border-color: transparent;
+  background: transparent;
+}
+
+.shelf .tpl-row:hover {
+  border-color: var(--border);
+  transform: none;
+}
+
+/* What the editor says about a template found in the shelf. */
+.shelf-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 12px;
+  animation: rise var(--normal) var(--ease) both;
+}
+
+.shelf-note > .icon {
+  flex: none;
+}
+
+.shelf-note > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.shelf-note .btn {
+  flex: none;
+}
+
+/* A template in the shelf keeps its colour where nodes still run it, drawn hollow. */
+.seg.is-shelved .seg-btn {
+  background-image: repeating-linear-gradient(135deg, rgb(0 0 0 / 0.22) 0 5px, transparent 5px 11px);
+}
+
+.legend-chip.is-shelved {
+  border-style: dashed;
+}
+
+.legend-flag {
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
 .path-line {
   font-family: var(--mono);
   font-size: 11px;
@@ -2502,6 +2735,15 @@ kbd {
 .modal-text {
   color: var(--muted-fg);
   overflow-wrap: anywhere;
+}
+
+/* A note under the question: how the switch meets Orca's own chats. */
+.modal-note {
+  font-size: 11.5px;
+  line-height: 1.6;
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
 }
 
 .modal-summary {

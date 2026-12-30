@@ -81,6 +81,24 @@ test('show reports a config without ever returning the key', async () => {
     // Claude Code lets ANTHROPIC_MODEL win over the "model" key: that is the model reported.
     await seed(root, { env: { ANTHROPIC_BASE_URL: 'https://x', ANTHROPIC_AUTH_TOKEN: 'tok', ANTHROPIC_MODEL: 'MiniMax-M4[1m]' }, model: 'haiku' }, {})
     assert.equal((await localShow(root)).model, 'MiniMax-M4[1m]')
+    // What the names Opus, Sonnet and Haiku resolve to, printed as text whatever they were.
+    await seed(
+      root,
+      {
+        env: {
+          ANTHROPIC_BASE_URL: 'https://x',
+          ANTHROPIC_AUTH_TOKEN: 'tok',
+          ANTHROPIC_DEFAULT_OPUS_MODEL: 'MiniMax-M3.1-Flash[1m]',
+          ANTHROPIC_DEFAULT_SONNET_MODEL: 7,
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: false
+        },
+        model: 'haiku'
+      },
+      {}
+    )
+    const slotted = await localShow(root)
+    assert.deepEqual([slotted.opus_model, slotted.sonnet_model, slotted.haiku_model], ['MiniMax-M3.1-Flash[1m]', '7', 'false'])
+    assert.equal(empty.opus_model, '')
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -431,6 +449,32 @@ test('the Node and Python implementations agree on every action', async (t) => {
   if (!command) {
     t.skip('no python on this machine to run src/remote.py')
     return
+  }
+  // What each name resolves to, with values that are not all strings.
+  const namedRoot = await freshHome()
+  try {
+    await seed(
+      namedRoot,
+      {
+        env: {
+          ANTHROPIC_BASE_URL: 'https://x',
+          ANTHROPIC_AUTH_TOKEN: 'tok',
+          ANTHROPIC_DEFAULT_OPUS_MODEL: 'MiniMax-M3.1-Flash[1m]',
+          ANTHROPIC_DEFAULT_SONNET_MODEL: 7,
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: false,
+          ANTHROPIC_DEFAULT_FABLE_MODEL: 1.5
+        },
+        model: 'haiku'
+      },
+      {}
+    )
+    const viaNode = await runLocal({ action: 'show', root: namedRoot })
+    const viaPython = runPython(command, { action: 'show', root: namedRoot }) as Record<string, unknown>
+    assert.equal(viaPython.opus_model, (viaNode as Record<string, unknown>).opus_model)
+    assert.equal(viaPython.sonnet_model, '7')
+    assert.equal(viaPython.haiku_model, 'false')
+  } finally {
+    await rm(namedRoot, { recursive: true, force: true })
   }
   // The provider check, against a stand-in provider: it accepts the first two requests (one
   // from each implementation) and refuses the next two.

@@ -188,6 +188,9 @@ function switchModal(S: State, profile: string): Markup {
         <div class="modal-text">
           每台会先自动备份要改写的文件，可随时回滚。${preserve ? '只替换模型、Base URL、凭据等受管字段，其余设置保留。' : '用模板完整覆盖 settings.json。'}
         </div>
+        <div class="modal-text modal-note">
+          Orca 的对话页是按档位名启动的：用 Opus / Sonnet 的对话，重载后自动换成新账号的模型；之前手动选过具体模型名的对话会提示“模型不可用”，在它的模型选择里改选 Opus 或 Sonnet，以后切换账号就不用再选。
+        </div>
         ${summary}
         ${S.previewing ? skeletonRows(Math.min(count, 4)) : items.map(diffCard)}
       </div>

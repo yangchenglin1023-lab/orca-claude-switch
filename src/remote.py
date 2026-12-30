@@ -145,6 +145,20 @@ def verify(data):
     except Exception as error:
         return {"ok": False, "status": 0, "detail": str(error)[:200]}
 
+def scalar(value):
+    # A setting as text, the way the plugin's Node side prints it (False is "false", not "False").
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, float):
+        return str(value)
+    return ""
+
 def credential_digest(value):
     # A one-way digest of the credential, so the plugin can tell two templates that differ
     # only by their key apart. The key itself never leaves the node in the answer.
@@ -200,6 +214,11 @@ def main():
             "credential_hash": credential_hash,
             "context": env.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS", ""),
             "effort_level": settings.get("effortLevel", ""),
+            # What the names Opus, Sonnet and Haiku resolve to here. Orca starts its chats with
+            # one of these names, and Claude Code's "Default (recommended)" is the Opus one.
+            "opus_model": scalar(env.get("ANTHROPIC_DEFAULT_OPUS_MODEL")),
+            "sonnet_model": scalar(env.get("ANTHROPIC_DEFAULT_SONNET_MODEL")),
+            "haiku_model": scalar(env.get("ANTHROPIC_DEFAULT_HAIKU_MODEL")),
             "hooks_present": bool(settings.get("hooks")),
             "env_keys": sorted(env.keys()),
             "onboarding": claude_json.get("hasCompletedOnboarding", False),

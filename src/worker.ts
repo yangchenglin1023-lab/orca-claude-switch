@@ -435,6 +435,7 @@ export function createActivate(deps: WorkerDeps): (orca: OrcaWorkerApi) => void 
       const config = await store.load()
       const profile = config.profiles[profileName]
       if (!profile) throw new Error(`没有这个模板：${profileName}`)
+      if (profile.shelved === true) throw new Error(`模板 ${profileName} 在暂存夹里：先到“模板”页恢复使用`)
       const nodes = pickNodes(config, Array.isArray(names) ? names : [])
       const preserve = preserveRemote ?? config.options.preserveRemote
       const skip = preserve && applyProtected !== true ? [...PROTECTED_TOP_LEVEL_KEYS] : []
@@ -497,6 +498,9 @@ export function createActivate(deps: WorkerDeps): (orca: OrcaWorkerApi) => void 
         // A key typed into the JSON editor is kept as the key, never stored in the config.
         const redacted = redactSettings(profile.settings, profile.credentialKey)
         const next: Profile = { credentialKey: profile.credentialKey as CredentialKey, settings: redacted.settings }
+        // A template in the holding shelf stays there through an edit or a rename; only
+        // `cs.profile.shelve` takes it out. A copy saved under a new name starts in use.
+        if (previous !== null && config.profiles[previous].shelved === true) next.shelved = true
         validateProfile(finalName, next)
         let key = String(secret ?? '').trim() || redacted.secret.trim()
         if (previous !== null && previous !== finalName) {
@@ -522,6 +526,23 @@ export function createActivate(deps: WorkerDeps): (orca: OrcaWorkerApi) => void 
         delete config.profiles[name]
         await store.save(config)
         await store.deleteSecret(name)
+        changed('profile')
+        return view(config)
+      })
+    )
+
+    orca.panels.handle('cs.profile.shelve', async ({ name, shelved }) =>
+      serial(async () => {
+        const config = await store.load()
+        const profile = config.profiles[name]
+        if (!profile) throw new Error(`没有这个模板：${name}`)
+        // The key is left alone in both directions, so a template comes back ready to use.
+        if (shelved === true) config.profiles[name] = { ...profile, shelved: true }
+        else {
+          const { shelved: _out, ...back } = profile
+          config.profiles[name] = back
+        }
+        await store.save(config)
         changed('profile')
         return view(config)
       })

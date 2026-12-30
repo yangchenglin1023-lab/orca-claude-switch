@@ -237,6 +237,11 @@ export async function localShow(root?: string): Promise<RawShow> {
     credential_hash: apiKey || authToken ? createHash('sha256').update(apiKey || authToken).digest('hex') : '',
     context: scalar(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS),
     effort_level: scalar(settings.effortLevel),
+    // What the names Opus, Sonnet and Haiku resolve to here. Orca starts its chats with one of
+    // these names, and Claude Code's "Default (recommended)" is the Opus one.
+    opus_model: scalar(env.ANTHROPIC_DEFAULT_OPUS_MODEL),
+    sonnet_model: scalar(env.ANTHROPIC_DEFAULT_SONNET_MODEL),
+    haiku_model: scalar(env.ANTHROPIC_DEFAULT_HAIKU_MODEL),
     hooks_present: Boolean(settings.hooks),
     env_keys: Object.keys(env).sort(),
     onboarding: claudeJson.hasCompletedOnboarding === true,

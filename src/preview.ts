@@ -55,6 +55,10 @@ export function buildPreview(name: string, raw: RawShow, profile: Profile, prese
       effectiveModel(currentEnv, current.model),
       effectiveModel(nextEnv, profile.settings.model)
     ),
+    // Orca starts its chats with the name Opus or Sonnet, never a model, so these two say what
+    // an already-open chat will run after the switch; "模型" is what a chat with no choice runs.
+    row('Opus 档', text(currentEnv.ANTHROPIC_DEFAULT_OPUS_MODEL), text(nextEnv.ANTHROPIC_DEFAULT_OPUS_MODEL)),
+    row('Sonnet 档', text(currentEnv.ANTHROPIC_DEFAULT_SONNET_MODEL), text(nextEnv.ANTHROPIC_DEFAULT_SONNET_MODEL)),
     row('凭据', text(raw.credential_type) || '未配置', profile.credentialKey),
     row(
       'Effort',

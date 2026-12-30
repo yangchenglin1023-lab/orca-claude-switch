@@ -16,6 +16,8 @@ Switch the Claude Code model configuration (`~/.claude/settings.json` and `~/.cl
 - **Safe by default**: a node's own `hooks`, `statusLine` and `modelSettings` are never replaced unless you ask for it. API keys never appear in logs, in the UI or on a command line.
 - **Shows what each node is on now**: the overview has a distribution bar (how the nodes split between templates) and a list grouped by template; after a switch the list is read again, and templates that differ only by their key (two accounts at one provider) are told apart by a digest of the key on the node. The key itself never leaves the node.
 - **Quick switch**: from a group or a single node in the overview, pick a template and go straight to the preview.
+- **Holding shelf**: a template that is not paid for this month is shelved with one click — kept with its key, offered nowhere a switch starts, and back in use with another click.
+- **Says what Orca's chat will run**: Orca starts a chat with a name (Opus, Sonnet, Haiku) and the node's settings turn that into a model, so each template states its chat default (the Opus name), the editor warns when it is missing, and the node detail and the preview show what each name resolves to.
 - **Optional check**: after a switch, ask each provider with one tiny request whether the key and the model are accepted.
 - **Linked to Orca**: servers that have projects in Orca but are not nodes yet are offered as candidates.
 
@@ -52,10 +54,10 @@ The interface is in Chinese; the rest of this README is the Chinese documentatio
 
 | 页签 | 内容 |
 | --- | --- |
-| 总览 | 顶部的“模型分布”一条分段条看出所有节点分别在哪 个模板上（点图例或某一段只看那一类）；四块数字可以当筛选用；搜索框按节点、模型、模板过滤。下方节点按所在模板分组，读取失败和无配置的排在最前；点一行展开全部配置（模型、Base URL、凭据类型、密钥是否已批准……）；组头的“切换”和每行的 ⚡ 可以直接选模板并进入变更预览 |
-| 切换 | 选模板、勾节点（可“全选 / 清空 / 不在 X 上 / 在 X 上”，已在所选模板上的节点标“已在此”）、选择下面四个选项；确认时先显示每台会变什么；可取消；下方是最近切换记录。切换进行时，底部按钮变成进度条和“取消” |
+| 总览 | 顶部的“模型分布”一条分段条看出所有节点分别在哪个模板上（点图例或某一段只看那一类）；四块数字可以当筛选用；搜索框按节点、模型、模板过滤。下方节点按所在模板分组，读取失败和无配置的排在最前；点一行展开全部配置（模型、Opus / Sonnet / Haiku 三个档位各指向哪个模型、Base URL、凭据类型、密钥是否已批准……）；组头的“切换”和每行的 ⚡ 可以直接选模板并进入变更预览 |
+| 切换 | 选模板（每张卡片写着这个账号的对话页默认模型）、勾节点（可“全选 / 清空 / 不在 X 上 / 在 X 上”，已在所选模板上的节点标“已在此”）、选择下面四个选项；确认时先显示每台会变什么；可取消；下方是最近切换记录。切换进行时，底部按钮变成进度条和“取消” |
 | 节点 | 新增 / 编辑 / 删除节点，保存并测试；从 `~/.ssh/config` 或 Orca 自己的 SSH 主机批量添加 |
-| 模板 | 新建、编辑、另存、删除模板；常用字段与完整 settings JSON 双向同步；从节点导入；导出不含密钥的 JSON |
+| 模板 | 新建、编辑、另存、删除模板；常用字段（Base URL、模型、对话页默认模型与 Sonnet / Haiku 档、密钥类型）与完整 settings JSON 双向同步；没填对话页默认模型时提醒；从节点导入；导出不含密钥的 JSON；不用的模板放进“暂存夹”，随时恢复使用 |
 | 备份 | 列出某台节点的时间戳备份，选一份恢复（恢复前会再备份一次当前文件） |
 | 设置 | 默认是否保留其他设置、并行数、单节点超时；从独立版导入 |
 
@@ -65,6 +67,32 @@ The interface is in Chinese; the rest of this README is the Chinese documentatio
 - 节点名旁的标签是它正在使用的模板：Base URL、模型和密钥都对得上才算“在这个模板上”。只差模型或只差密钥时，标签会写明“（模型不同）”或“（密钥不同）”。
 - 两个模板只有密钥不同时（同一个供应商的两个账号），节点会返回密钥的摘要（单向哈希，无法还原），插件用它区分；密钥本身不离开节点，摘要也不会传到界面。
 - 显示的模型是实际生效的那个：配置里同时有 `ANTHROPIC_MODEL` 和 `model` 时，Claude Code 以前者为准。
+
+### Orca 的对话页会用哪个模型
+
+Orca 启动一个对话时，传给 Claude Code 的是一个**档位名**（本机的对话是 `--model=opus`，服务器上的项目多是 `--model=sonnet`），或者是你在 Orca 的模型选择里点过的**具体模型名**；从没选过时什么都不传。Claude Code 再按节点上的 `settings.json` 把它换成模型：
+
+| 对话页拿到的是 | 用的是 settings.json 里的 |
+| --- | --- |
+| `opus` | `env.ANTHROPIC_DEFAULT_OPUS_MODEL`（**Opus 档**） |
+| `sonnet` | `env.ANTHROPIC_DEFAULT_SONNET_MODEL`（**Sonnet 档**） |
+| `haiku` | `env.ANTHROPIC_DEFAULT_HAIKU_MODEL`（**Haiku 档**） |
+| 一个具体模型名 | 就是它，不再替换 |
+| 什么都没有 | `env.ANTHROPIC_MODEL`，没有则顶层的 `model`；都没有时是 Claude Code 的内置默认，接了第三方账号就是 Opus 档 |
+
+- Orca 的模型选择里标“默认”的是 **Opus 档**，因为 Claude Code 的“默认（推荐）”就是它。所以插件把每个账号的“对话页默认模型”定为 Opus 档。
+- 切换账号后**重载对话页**：用 Opus / Sonnet 的对话会自动换成新账号里同名档位的模型。之前手动选过具体模型名（比如 `glm-5.4[1m]`）的对话会提示“模型不可用”，要在它的模型选择里重选一次；改选 Opus 或 Sonnet，以后切换账号就不用再选。
+- 已经打开的对话会一直用启动时的模型名，切换后要重载 Orca 窗口或重开对话才会换。
+- 插件因此把三个档位当作模板的一等字段：模板页能填“对话页默认模型（Opus 档）”和 Sonnet / Haiku 档，没填 Opus 档会提醒；节点详情、变更预览和切换完成后的提示都会写出每个档位指向哪个模型。
+
+### 暂存夹
+
+有些账号这个月不续了：这样的模板不必删。在“模板”页点一行右边的暂存图标，它就进了页面下方的“暂存夹”。
+
+- 暂存的模板**不出现在切换页和快捷切换里**，也不能切换到它；配置和密钥都保留。
+- 已经在它上面的节点不受影响，仍被认作在这个模板上。总览的分布条和图例会用虚线标出“暂存”，排在在用的模板前面，提醒这些节点还挂着一个不用的账号；这样的模板一行都没有时，图例里也不出现。
+- “暂存夹”默认折叠，点标题展开；每一行点“恢复使用”就回到切换页。编辑或改名不会让它离开暂存夹，只有“恢复使用”会；“另存为新模板”存出的新模板直接是在用的。
+- 展开暂存夹后点一行可以编辑它（比如续费后换一把新密钥），编辑框顶部也有“恢复使用”。
 
 ### 切换页的四个选项
 
@@ -126,7 +154,7 @@ The interface is in Chinese; the rest of this README is the Chinese documentatio
 
 ```sh
 orca plugin validate .        # 校验清单
-orca plugin test .            # 89 个测试：Node 与 Python 两套实现逐项对照、SSH 传输、任务、导入、worker、面板状态与格式化
+orca plugin test .            # 94 个测试：Node 与 Python 两套实现逐项对照、SSH 传输、任务、导入、worker、面板状态与格式化
 npm run ui                    # 在无头 Edge 里点一遍所有页签并截图（.orca/shots/ui-*.png），用 tools/preview.mjs 的替身数据
 npm run preview               # 浏览器里打开面板（替身数据），不依赖 Orca
 orca plugin dev load .        # 加载为开发插件；之后保存文件即热重载
@@ -183,6 +211,16 @@ assets/icon.png           插件图标
 - 面板切到别的侧栏页签时会保持运行（`whenHidden: keep`），但 Orca 仍可能回收长时间隐藏的页面；未保存的表单内容会丢。
 
 ## 更新记录
+
+### 0.4.1
+
+- **暂存夹**：模板页每行多了一个暂存图标，不用的模板放进去后不再出现在切换页和快捷切换里，配置和密钥都保留；暂存夹默认折叠，点“恢复使用”就回来。还在它上面的节点照常识别，总览里用虚线标出“暂存”并排在前面。
+
+- 每个账号有了明确的“对话页默认模型”：模板页新增“对话页默认模型（Opus 档）”与 Sonnet / Haiku 档三个字段，没填 Opus 档会提醒，可一键把默认模型设成“模型”。原因见“Orca 的对话页会用哪个模型”。
+- 每台节点报告 Opus / Sonnet / Haiku 三个档位各指向哪个模型：节点详情里有这三行，变更预览里有“Opus 档 / Sonnet 档”两行，模板卡片和总览的分组标题写着默认模型。
+- 切换前后的提示改准了：已经打开的对话会保留旧的模型名，要重载才会换；手动选过具体模型名的对话需要重选一次。
+- 显示：模板卡片按数量决定列数（四个模板排成两行两列，不再剩一张单独一行），卡片里的默认模型换行显示而不是被截断；切换页的选项在默认状态下各占一行，离开默认值时才展开说明。
+- 修正了“Claude Code 通常会自行重新读取配置”这句提示：实验表明运行中的会话会重新读取设置，但继续使用启动时的模型名。
 
 ### 0.4.0
 

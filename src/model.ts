@@ -28,6 +28,11 @@ export type Node = {
 export type Profile = {
   credentialKey: CredentialKey
   settings: Record<string, JsonValue>
+  /**
+   * In the holding shelf: an account not paid for this month, say. The template and its key are
+   * kept, nodes already on it are still recognised, but it is offered nowhere a switch starts.
+   */
+  shelved?: true
 }
 
 export type Options = {
@@ -81,6 +86,12 @@ export type NodeStatus = {
   apiKeyApproved?: boolean
   apiKeyRejected?: boolean
   claudeJsonSize?: number
+  /**
+   * What the names Opus, Sonnet and Haiku resolve to on the node ('' when a name is not set).
+   * Orca starts its chats with one of these names rather than a model, so after a switch the
+   * same chat runs the model the name points to now.
+   */
+  slots?: { opus: string; sonnet: string; haiku: string }
   /** The profile whose Base URL the node already uses, when one does. */
   matchedProfile?: string | null
   /** Whether that profile's model is also the one the node runs; false when only the provider is the same. */

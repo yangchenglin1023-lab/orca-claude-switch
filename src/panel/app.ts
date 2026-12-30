@@ -12,7 +12,7 @@ import { empty, skeletonRows } from './views/parts.ts'
 import { mountSettings } from './views/settings.ts'
 import { mountShell } from './views/shell.ts'
 import { mountSwitch } from './views/switch.ts'
-import { jsonHint, mountTemplates, syncJson } from './views/templates.ts'
+import { backfillFields, copyModelToOpus, jsonHint, mountTemplates, slotHint, syncJson } from './views/templates.ts'
 
 const VIEWS: Record<Tab, (root: HTMLElement, store: Store) => () => void> = {
   overview: mountOverview,
@@ -170,9 +170,22 @@ const ACTS: Record<string, (el: HTMLElement, event: Event) => void> = {
     if (form) void store.exportTemplate(form)
   },
   'ask-delete-template': (el) => store.deleteTemplate(el.dataset.name ?? ''),
+  'shelve-template': (el) => void store.shelveTemplate(el.dataset.name ?? '', true),
+  'unshelve-template': (el) => void store.shelveTemplate(el.dataset.name ?? '', false),
+  'toggle-shelf': () => store.toggleShelf(),
   'toggle-secret': (el) => {
     const input = el.closest('.input-row')?.querySelector('input')
     if (input) input.type = input.type === 'password' ? 'text' : 'password'
+  },
+  'slot-from-model': (el) => {
+    const form = el.closest('form')
+    if (!form) return
+    copyModelToOpus(form)
+    const editor = form.elements.namedItem('json') as HTMLTextAreaElement | null
+    if (!editor) return
+    store.setTemplateJson(editor.value)
+    hint(form, jsonHint(editor.value))
+    slotNote(form, slotHint(editor.value))
   },
 
   // backups
@@ -201,16 +214,31 @@ function hint(form: HTMLFormElement | null, html: Markup): void {
   if (el) patch(el, html)
 }
 
+function slotNote(form: HTMLFormElement | null, markup: Markup): void {
+  const el = form?.querySelector('[data-ref="tpl-slots-hint"]')
+  if (el) patch(el, markup)
+}
+
 root.addEventListener('input', (event) => {
   const el = event.target as HTMLInputElement | HTMLTextAreaElement
   if (el.dataset.input === 'query') {
     store.setQuery(el.value)
   } else if (el.dataset.input === 'json') {
+    const form = el.closest('form')
     store.setTemplateJson(el.value)
-    hint(el.closest('form'), jsonHint(el.value))
+    hint(form, jsonHint(el.value))
+    slotNote(form, slotHint(el.value))
+    if (form) backfillFields(form)
   } else if (el.dataset.sync) {
     const form = el.closest('form')
-    if (form) hint(form, syncJson(form, el.dataset.sync, el.value))
+    if (form) {
+      hint(form, syncJson(form, el.dataset.sync, el.value))
+      const editor = form.elements.namedItem('json') as HTMLTextAreaElement | null
+      if (editor) {
+        store.setTemplateJson(editor.value)
+        slotNote(form, slotHint(editor.value))
+      }
+    }
   } else if (el.dataset.range) {
     const output = el.parentElement?.querySelector('output')
     if (output) output.textContent = el.value

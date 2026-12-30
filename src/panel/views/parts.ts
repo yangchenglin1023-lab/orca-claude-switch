@@ -1,6 +1,16 @@
 // Pieces the views share.
 import { html, type Raw } from '../dom.ts'
-import { hostOf, profileModel, type Slice, type StatusKind, type Tone } from '../format.ts'
+import {
+  activeProfiles,
+  chatDefault,
+  shelvedProfiles,
+  slotsLine,
+  templateSlots,
+  templateSummary,
+  type Slice,
+  type StatusKind,
+  type Tone
+} from '../format.ts'
 import { icon, type IconName } from '../icons.ts'
 import type { Store } from '../store.ts'
 
@@ -86,30 +96,36 @@ export function sameNames(a: readonly string[], b: readonly string[]): boolean {
  */
 export function quickChooser(store: Store, names: readonly string[]): Raw {
   const { S } = store
-  const profiles = S.view?.profiles ?? []
+  // Only templates in use are offered; a shelved one is brought back on the templates tab.
+  const profiles = activeProfiles(S.view)
   const onTemplate = (name: string): number => names.filter((node) => S.statuses[node]?.matchedProfile === name).length
   return html`<div class="quick">
     <div class="quick-head">
       <span class="quick-title">${icon('zap')} 把 ${names.length === 1 ? names[0] : `${names.length} 台节点`} 切换到</span>
       <button type="button" class="btn is-sm is-subtle" data-act="quick-close">取消</button>
     </div>
-    ${profiles.length === 0 ? '<div class="field-hint">还没有模板：先到“模板”页创建一个。</div>' : ''}
+    ${profiles.length === 0
+      ? html`<div class="field-hint">
+          ${S.view && shelvedProfiles(S.view).length > 0 ? '模板都在暂存夹里：先到“模板”页恢复使用。' : '还没有模板：先到“模板”页创建一个。'}
+        </div>`
+      : ''}
     <div class="quick-list">
       ${profiles.map((profile) => {
         const on = onTemplate(profile.name)
         const all = on === names.length
-        const env = (profile.settings.env ?? {}) as Record<string, unknown>
-        const baseUrl = typeof env.ANTHROPIC_BASE_URL === 'string' ? env.ANTHROPIC_BASE_URL : ''
+        // A template with no Opus name gives these chats no model Orca could fall back to.
+        const noDefault = !chatDefault(profile)
         return html`<button
           type="button"
           class="quick-item"
           data-act="quick-pick"
           data-name="${profile.name}"
+          title="${templateSummary(profile)}${noDefault ? '' : ` · ${slotsLine(templateSlots(profile))}`}"
           ${all || !profile.hasSecret ? 'disabled' : ''}
         >
           <span class="quick-main">
             <span class="quick-name">${profile.name}${profile.hasSecret ? '' : badge('未填密钥', 'warning')}</span>
-            <span class="quick-sub">${hostOf(baseUrl) || '未设置 Base URL'} · ${profileModel(profile) || '未指定模型'}</span>
+            <span class="quick-sub">${templateSummary(profile)}</span>
           </span>
           <span class="quick-tag">${all ? '已全部在此' : on > 0 ? `${on} 台已在此` : ''}</span>
         </button>`

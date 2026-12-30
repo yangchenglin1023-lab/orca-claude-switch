@@ -246,6 +246,53 @@ test('a profile keeps its key out of the config, and a key typed into the JSON i
   await worker.deactivate()
 })
 
+test('a template can be put in the holding shelf and taken back out, and keeps its key', async () => {
+  const h = harness()
+  const worker = await mount(h.deps)
+  await worker.request('cs.profile.save', { name: 'kimi', profile: PROFILE, secret: 'sk-1' })
+  await worker.request('cs.node.save', { node: NODE })
+
+  // Nothing switches to a shelved template, and nothing on a node is touched.
+  const shelved = await worker.request('cs.profile.shelve', { name: 'kimi', shelved: true })
+  assert.deepEqual(shelved.profiles, [{ name: 'kimi', ...PROFILE, hasSecret: true, shelved: true }])
+  assert.deepEqual(h.store.peek().secrets, { kimi: 'sk-1' })
+  await assert.rejects(() => worker.request('cs.switch.preview', { names: ['a'], profile: 'kimi' }), /暂存夹/)
+  await assert.rejects(() => worker.request('cs.switch.start', { names: ['a'], profile: 'kimi' }), /暂存夹/)
+  assert.equal(h.calls.length, 0)
+
+  // An edit and a rename leave it in the shelf; a copy saved under a new name starts in use.
+  const edited = await worker.request('cs.profile.save', {
+    name: 'kimi',
+    originalName: 'kimi',
+    profile: { ...PROFILE, settings: { ...PROFILE.settings, model: 'k2' } }
+  })
+  assert.equal(edited.profiles[0]!.shelved, true)
+  assert.equal(edited.profiles[0]!.settings.model, 'k2')
+  const renamed = await worker.request('cs.profile.save', { name: 'kimi-2', originalName: 'kimi', profile: PROFILE })
+  assert.equal(renamed.profiles[0]!.name, 'kimi-2')
+  assert.equal(renamed.profiles[0]!.shelved, true)
+  assert.deepEqual(h.store.peek().secrets, { 'kimi-2': 'sk-1' })
+  const copied = await worker.request('cs.profile.save', { name: 'kimi-3', profile: PROFILE })
+  assert.equal('shelved' in copied.profiles.find((profile) => profile.name === 'kimi-3')!, false)
+
+  // Taken out: the flag is gone altogether (a key whose value is undefined is not JSON), and a switch works again.
+  const back = await worker.request('cs.profile.shelve', { name: 'kimi-2', shelved: false })
+  assert.equal('shelved' in back.profiles.find((profile) => profile.name === 'kimi-2')!, false)
+  assert.ok(!JSON.stringify(back).includes('undefined'))
+  const { job } = await worker.request('cs.switch.start', { names: ['a'], profile: 'kimi-2' })
+  for (let i = 0; i < 200 && (await worker.request('cs.job.get', { jobId: job.id })).job?.finishedAt === undefined; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  assert.deepEqual(h.calls.map((call) => call.payload.action), ['apply'])
+
+  // Toggling again is harmless, and a name that is not there is refused.
+  const again = await worker.request('cs.profile.shelve', { name: 'kimi-3', shelved: false })
+  assert.equal('shelved' in again.profiles.find((profile) => profile.name === 'kimi-3')!, false)
+  await assert.rejects(() => worker.request('cs.profile.shelve', { name: 'nope', shelved: true }), /没有这个模板/)
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
 test('a node config can be saved as a profile, without its key', async () => {
   const h = harness()
   const worker = await mount(h.deps)
@@ -488,6 +535,9 @@ test('a switch can be previewed, and finished switches are kept as history', asy
   assert.deepEqual(preview.items[0]!.rows, [
     { label: 'Base URL', from: 'https://k', to: 'https://k', changed: false },
     { label: '模型', from: 'k', to: 'k', changed: false },
+    // Orca's chats are started with a name, so the preview says what each name will point to.
+    { label: 'Opus 档', from: '—', to: '—', changed: false },
+    { label: 'Sonnet 档', from: '—', to: '—', changed: false },
     { label: '凭据', from: 'ANTHROPIC_API_KEY', to: 'ANTHROPIC_API_KEY', changed: false },
     { label: 'Effort', from: '—', to: '—', changed: false },
     { label: '上下文', from: '—', to: '—', changed: false }
@@ -506,6 +556,32 @@ test('a switch can be previewed, and finished switches are kept as history', asy
 
   const overwrite = await worker.request('cs.switch.preview', { names: ['a'], profile: 'kimi', preserveRemote: false })
   assert.equal(overwrite.items[0]!.overwrite, true)
+
+  // A template that says what the names Opus and Sonnet resolve to: the preview shows the change,
+  // since an Orca chat is started with one of those names.
+  await worker.request('cs.profile.save', {
+    name: 'with-names',
+    profile: {
+      credentialKey: 'ANTHROPIC_AUTH_TOKEN',
+      settings: {
+        env: {
+          ANTHROPIC_BASE_URL: 'https://k',
+          ANTHROPIC_AUTH_TOKEN: SECRET_PLACEHOLDER,
+          ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.4[1m]',
+          ANTHROPIC_DEFAULT_SONNET_MODEL: 'glm-5.3[1m]'
+        }
+      }
+    },
+    secret: 'tok-2'
+  })
+  const named = await worker.request('cs.switch.preview', { names: ['a'], profile: 'with-names' })
+  assert.deepEqual(
+    named.items[0]!.rows.filter((row) => row.label.endsWith('档')),
+    [
+      { label: 'Opus 档', from: '—', to: 'glm-5.4[1m]', changed: true },
+      { label: 'Sonnet 档', from: '—', to: 'glm-5.3[1m]', changed: true }
+    ]
+  )
 
   // A template with a hook and a status line: by default they are left out of the switch.
   await worker.request('cs.profile.save', {

@@ -1,17 +1,22 @@
 // 切换: pick a template, tick the nodes, confirm with a preview of what changes, and watch it run.
 import { html, patch, patchKey, reconcile, type Raw } from '../dom.ts'
 import {
+  activeProfiles,
   allNodes,
   dateTime,
   historyLine,
   hostOf,
   ITEM_TEXT,
   jobProgress,
+  nodeTemplate,
   profileModel,
+  shelvedProfiles,
   shorten,
+  slotsLine,
   statusKind,
   statusLine,
-  templateLine,
+  templateSlots,
+  templateSummary,
   usageCount
 } from '../format.ts'
 import { icon, type IconName } from '../icons.ts'
@@ -20,17 +25,54 @@ import type { State, Store } from '../store.ts'
 import { badge, dot, empty, ref, toggle } from './parts.ts'
 
 function templateCard(profile: ProfileView, S: State): Raw {
-  const env = (profile.settings.env ?? {}) as Record<string, unknown>
-  const baseUrl = typeof env.ANTHROPIC_BASE_URL === 'string' ? env.ANTHROPIC_BASE_URL : ''
   const count = usageCount(S.statuses, profile.name)
   return html`
     <span class="radio"></span>
     <span class="tpl-main">
       <span class="tpl-name"><span>${profile.name}</span>${profile.hasSecret ? '' : badge('未填密钥', 'warning')}</span>
-      <span class="tpl-sub">${hostOf(baseUrl) || '未设置 Base URL'} · ${profileModel(profile) || '未指定模型'}</span>
+      <span class="tpl-sub">${templateSummary(profile)}</span>
     </span>
     ${count > 0 ? html`<span class="tpl-count">${count} 台</span>` : ''}
   `
+}
+
+/** Everything the card's line leaves out, for the tooltip. */
+function templateTitle(profile: ProfileView): string {
+  const slots = slotsLine(templateSlots(profile))
+  const model = profileModel(profile)
+  return [
+    templateSummary(profile),
+    ...(slots ? [slots] : []),
+    ...(model && model !== templateSlots(profile).opus ? [`模型（未选档位时用）${model}`] : []),
+    profile.credentialKey === 'ANTHROPIC_API_KEY' ? 'API Key' : 'Auth Token'
+  ].join(' · ')
+}
+
+/**
+ * One switch of the switch tab. A switch explains itself only while it is away from its default,
+ * so the list of defaults stays short; the tooltip always says what both positions do.
+ */
+function optionRow(args: { on: boolean; act: string; label: string; defaultOn?: boolean; title: string; onHint: string; offHint: string }): Raw {
+  const { on, act, label, defaultOn = false, title, onHint, offHint } = args
+  const hint = on === defaultOn ? '' : on ? onHint : offHint
+  return html`<div class="option ${hint ? '' : 'is-bare'}">
+    ${toggle(on, act, label)}
+    <div class="option-text" title="${title}">
+      <div class="option-title">${label}</div>
+      ${hint ? html`<div class="option-hint">${hint}</div>` : ''}
+    </div>
+  </div>`
+}
+
+/**
+ * What the already-open chats need to know once a switch is over: they keep the model name they
+ * started with, and only a reload puts them on the account's.
+ */
+function reloadHint(profile: ProfileView | undefined): Raw {
+  const slots = profile ? slotsLine(templateSlots(profile)) : ''
+  return html`<div class="job-hint">
+    已打开的对话还记着旧账号的模型名，下一条消息可能报“模型不可用”；重载 Orca 窗口或重开对话后才会换过来。${slots ? `重载后：${slots}。` : ''}
+  </div>`
 }
 
 function itemIcon(state: JobItem['state']): IconName {
@@ -97,10 +139,23 @@ export function mountSwitch(root: HTMLElement, store: Store): () => void {
   // The job this view has already brought into sight.
   let shownJob: string | null = null
 
+  // How many columns the templates sit in: two by default; four of them two by two rather than
+  // three and an orphan; three or four across only when the panel is wide enough for a line.
+  const placeGrid = (): void => {
+    const count = profiles.querySelectorAll('.tpl-card').length
+    const width = profiles.clientWidth
+    const cols = count <= 1 || width < 360 ? 1 : count === 2 || count === 4 || width < 560 ? 2 : count <= 6 ? 3 : 4
+    if (profiles.dataset.cols === String(cols)) return
+    profiles.dataset.cols = String(cols)
+    profiles.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`
+  }
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(placeGrid).observe(profiles)
+
   return () => {
     const { S } = store
     const view = S.view
-    const list = view?.profiles ?? []
+    // A template in the holding shelf is not offered here; the templates tab brings it back.
+    const list = activeProfiles(view)
     const chosen = store.chosenProfile()
     const nodes = allNodes(view)
     const selected = S.selected.filter((name) => nodes.some((node) => node.name === name))
@@ -108,38 +163,43 @@ export function mountSwitch(root: HTMLElement, store: Store): () => void {
     const running = progress.running
     const target = list.find((profile) => profile.name === chosen)
 
+    const shelved = view ? shelvedProfiles(view).length : 0
     patch(
       profiles,
       list.length > 0
         ? ''
-        : empty(
-            'layers',
-            '还没有配置模板',
-            '先创建一个模板（Base URL、模型和 API Key），再回来切换。',
-            html`<button type="button" class="btn is-sm is-primary" data-act="go-templates">${icon('plus')} 创建模板</button>`
-          )
+        : shelved > 0
+          ? empty(
+              'archive',
+              '模板都在暂存夹里',
+              '要用的模板恢复使用后，才会出现在这里。',
+              html`<button type="button" class="btn is-sm is-primary" data-act="go-templates">${icon('archive')} 去模板页</button>`
+            )
+          : empty(
+              'layers',
+              '还没有配置模板',
+              '先创建一个模板（Base URL、模型和 API Key），再回来切换。',
+              html`<button type="button" class="btn is-sm is-primary" data-act="go-templates">${icon('plus')} 创建模板</button>`
+            )
     )
+    // How many cards there are decides how many columns read best (four sit two by two).
+    if (profiles.dataset.n !== String(list.length)) profiles.dataset.n = String(list.length)
     reconcile(
       profiles,
       list,
       (profile) => profile.name,
       (profile) => templateCard(profile, S),
       (profile) => `tpl-card ${profile.name === chosen ? 'is-selected' : ''}`,
-      (profile) => {
-        const env = (profile.settings.env ?? {}) as Record<string, unknown>
-        const baseUrl = typeof env.ANTHROPIC_BASE_URL === 'string' ? env.ANTHROPIC_BASE_URL : ''
-        return {
-          role: 'radio',
-          tabindex: '0',
-          'aria-checked': String(profile.name === chosen),
-          'data-act': 'set-profile',
-          'data-name': profile.name,
-          title: `${hostOf(baseUrl) || '未设置 Base URL'} · ${profileModel(profile) || '未指定模型'} · ${
-            profile.credentialKey === 'ANTHROPIC_API_KEY' ? 'API Key' : 'Auth Token'
-          }`
-        }
-      }
+      (profile) => ({
+        role: 'radio',
+        tabindex: '0',
+        'aria-checked': String(profile.name === chosen),
+        'data-act': 'set-profile',
+        'data-name': profile.name,
+        title: templateTitle(profile)
+      })
     )
+    placeGrid()
 
     const onTemplate = nodes.filter((node) => S.statuses[node.name]?.matchedProfile === chosen).map((node) => node.name)
     const others = nodes.filter((node) => S.statuses[node.name]?.matchedProfile !== chosen).map((node) => node.name)
@@ -161,7 +221,7 @@ export function mountSwitch(root: HTMLElement, store: Store): () => void {
       (node) => node.name,
       (node) => {
         const status = S.statuses[node.name]
-        const template = templateLine(status)
+        const template = nodeTemplate(status, view)
         const already = status?.ok && status.matchedProfile === chosen && template?.exact === true
         return html`
           <span class="check">${icon('check')}</span>
@@ -190,40 +250,41 @@ export function mountSwitch(root: HTMLElement, store: Store): () => void {
       options,
       html`<h2 class="section-title">3 · 选项</h2>
         <div class="options">
-          <div class="option">
-            ${toggle(preserve, 'toggle-preserve', '保留节点上的其他设置')}
-            <div class="option-text">
-              <div class="option-title">保留节点上的其他设置</div>
-              <div class="option-hint">${preserve ? '只换模型、Base URL 和凭据，其余设置保留。' : '用模板完整覆盖 settings.json。'}</div>
-            </div>
-          </div>
+          ${optionRow({
+            on: preserve,
+            act: 'toggle-preserve',
+            label: '保留节点上的其他设置',
+            defaultOn: true,
+            title: '开：只换模型、Base URL 和凭据，其余设置保留。关：用模板完整覆盖 settings.json。',
+            onHint: '',
+            offHint: '用模板完整覆盖 settings.json。'
+          })}
           ${preserve && protectedKeys.length > 0
-            ? html`<div class="option">
-                ${toggle(S.applyProtected, 'toggle-apply-protected', `同时应用模板里的 ${protectedKeys.join('、')}`)}
-                <div class="option-text">
-                  <div class="option-title">同时应用模板里的 ${protectedKeys.join('、')}</div>
-                  <div class="option-hint">
-                    ${S.applyProtected ? '模板里的这些设置会整块覆盖节点上的。' : '默认不应用：节点保留自己的 hooks、状态栏和模型设置。'}
-                  </div>
-                </div>
-              </div>`
+            ? optionRow({
+                on: S.applyProtected,
+                act: 'toggle-apply-protected',
+                label: `同时应用模板里的 ${protectedKeys.join('、')}`,
+                title: '默认不应用：节点保留自己的 hooks、状态栏和模型设置。开了，模板里的这些设置会整块覆盖节点上的。',
+                onHint: '模板里的这些设置会整块覆盖节点上的。',
+                offHint: ''
+              })
             : ''}
-          <div class="option">
-            ${toggle(S.verify, 'toggle-verify', '切换后验证配置可用')}
-            <div class="option-text">
-              <div class="option-title">切换后验证配置可用</div>
-              <div class="option-hint">向供应商发一次最小请求，确认密钥和模型可用。</div>
-            </div>
-          </div>
-          <div class="option">
-            ${toggle(S.approveKey, 'toggle-approve-key', '同时在 .claude.json 里批准密钥并标记已完成引导')}
-            <div class="option-text">
-              <div class="option-title">在 .claude.json 里批准新密钥、跳过引导</div>
-              <div class="option-hint">
-                ${S.approveKey ? '切换会改写 .claude.json：Claude Code 不再询问新密钥。' : '默认关：.claude.json 不动，Claude Code 第一次用新密钥时自己询问。'}
-              </div>
-            </div>
-          </div>
+          ${optionRow({
+            on: S.verify,
+            act: 'toggle-verify',
+            label: '切换后验证配置可用',
+            title: '每台切换成功后向供应商发一次最小请求，确认密钥和模型可用（消耗极少的额度）。默认关。',
+            onHint: '向供应商发一次最小请求，确认密钥和模型可用。',
+            offHint: ''
+          })}
+          ${optionRow({
+            on: S.approveKey,
+            act: 'toggle-approve-key',
+            label: '在 .claude.json 里批准新密钥、跳过引导',
+            title: '默认关：.claude.json 不动，Claude Code 第一次用新密钥时自己询问。开了，切换会改写 .claude.json，Claude Code 不再询问。',
+            onHint: '切换会改写 .claude.json：Claude Code 不再询问新密钥。',
+            offHint: ''
+          })}
         </div>`
     )
 
@@ -264,7 +325,7 @@ export function mountSwitch(root: HTMLElement, store: Store): () => void {
           ? html`<button type="button" class="btn is-sm is-ghost" data-act="cancel-job">${icon('stop')} 取消切换</button>`
           : html`${outcome ? html`<div class="job-hint ${outcome.tone === 'success' ? '' : 'is-warn'}">${outcome.text}</div>` : ''}
               ${unverified > 0 ? html`<div class="job-hint is-warn">${unverified} 台未通过验证：文件已写入，但供应商没有接受密钥或模型。</div>` : ''}
-              <div class="job-hint">Claude Code 通常会自行重新读取配置；若仍在用旧配置，请重载窗口或重启 Claude Code。</div>`
+              ${reloadHint(list.find((profile) => profile.name === job.profile))}`
       )
     }
 

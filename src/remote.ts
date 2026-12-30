@@ -50,6 +50,10 @@ export type RawShow = {
   credential_hash: string
   context: string
   effort_level: string
+  /** What the names Opus, Sonnet and Haiku resolve to on the node; '' when a name is not set. */
+  opus_model?: string
+  sonnet_model?: string
+  haiku_model?: string
   hooks_present: boolean
   env_keys: string[]
   onboarding: boolean

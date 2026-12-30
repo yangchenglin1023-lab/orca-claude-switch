@@ -52,6 +52,9 @@ export function toStatus(
     apiKeyApproved: raw.api_key_approved,
     apiKeyRejected: raw.api_key_rejected,
     claudeJsonSize: raw.claude_json_size,
+    ...(raw.opus_model === undefined
+      ? {}
+      : { slots: { opus: raw.opus_model, sonnet: raw.sonnet_model ?? '', haiku: raw.haiku_model ?? '' } }),
     ...(() => {
       const match = matchProfile({ baseUrl: raw.base_url, model: raw.model, credentialHash: raw.credential_hash }, profiles, keyHashes)
       return {

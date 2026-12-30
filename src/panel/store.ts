@@ -7,7 +7,7 @@ import type { Candidate } from '../candidates.ts'
 import type { BackupsView, ImportResult, Job, Node, NodeStatus, Options, Profile, StateView } from '../model.ts'
 import type { HistoryEntry, LegacyPreview } from '../protocol.ts'
 import type { NodePreview } from '../preview.ts'
-import { allNodes, jobProgress, type Filter, type Tone } from './format.ts'
+import { activeProfiles, allNodes, jobProgress, type Filter, type Tone } from './format.ts'
 
 export type Tab = 'overview' | 'switch' | 'nodes' | 'templates' | 'backups' | 'settings'
 export const TABS: { id: Tab; label: string }[] = [
@@ -89,6 +89,8 @@ export type State = {
   // templates
   tplForm: TplForm | null
   tplImport: boolean
+  /** The holding shelf on the templates tab is expanded. */
+  shelfOpen: boolean
   // backups
   backupsNode: string
   backups: BackupsView | null
@@ -162,6 +164,7 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
     picker: null,
     tplForm: null,
     tplImport: false,
+    shelfOpen: savedFlag('shelfOpen', false),
     backupsNode: '本机',
     backups: null,
     backupPicked: '',
@@ -189,7 +192,8 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
 
   const toast = (text: string, tone: Tone = 'success'): void => {
     const id = ++nextToast
-    S.toasts = [...S.toasts, { id, tone, text }]
+    // A burst of toasts (several things finish at once) would cover the panel: keep the last three.
+    S.toasts = [...S.toasts.slice(-2), { id, tone, text }]
     render()
     setTimeout(() => {
       S.toasts = S.toasts.filter((item) => item.id !== id)
@@ -435,6 +439,15 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
     }
     render()
   }
+  const toggleShelf = (): void => {
+    S.shelfOpen = !S.shelfOpen
+    try {
+      localStorage.setItem('claude-switch.shelfOpen', String(S.shelfOpen))
+    } catch {
+      // Not remembered; the shelf simply starts folded next time.
+    }
+    render()
+  }
 
   /** Asks before something that cannot be undone; `run` happens on confirmation. */
   const ask = (title: string, text: string, confirmLabel: string, run: () => void, danger = true): void => {
@@ -536,9 +549,9 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
   const setVerify = (value: boolean): void => remember('verify', value)
   const setApproveKey = (value: boolean): void => remember('approveKey', value)
 
-  /** The chosen profile, or the first one while none is chosen or the chosen one is gone. */
+  /** The chosen profile, or the first one in use while none is chosen, the chosen one is gone, or it was shelved. */
   const chosenProfile = (): string => {
-    const profiles = S.view?.profiles ?? []
+    const profiles = activeProfiles(S.view)
     return profiles.some((profile) => profile.name === S.profile) ? S.profile : (profiles[0]?.name ?? '')
   }
 
@@ -884,6 +897,19 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
     ask('删除模板？', `模板“${name}”和它保存的密钥都会删除；已经切换过的节点不受影响。`, '删除', () => void removeTemplate(name))
   }
 
+  /** Puts a template in the holding shelf, or takes it back out. Nothing is deleted either way. */
+  const shelveTemplate = async (name: string, shelved: boolean): Promise<void> => {
+    try {
+      applyView(await orca.plugin.request('cs.profile.shelve', { name, shelved }))
+      // A shelved template cannot be the one the switch tab has chosen.
+      if (shelved && S.profile === name) S.profile = ''
+      toast(shelved ? `已把 ${name} 放进暂存夹` : `${name} 已恢复使用`, shelved ? 'neutral' : 'success')
+    } catch (error) {
+      fail(error, shelved ? '暂存失败' : '恢复失败')
+    }
+    render()
+  }
+
   /** Saves the template as a file, with no key in it. */
   const exportTemplate = async (form: HTMLFormElement): Promise<void> => {
     const name = String(new FormData(form).get('name') ?? '').trim() || 'template'
@@ -1080,6 +1106,7 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
     dismissDock,
     toggleHelp,
     toggleCandidates,
+    toggleShelf,
     ask,
     closeModal,
     confirmModal,
@@ -1120,6 +1147,7 @@ export function createStore(orca: OrcaFrameApi, notify: () => void) {
     toggleTemplateImport,
     submitTemplate,
     deleteTemplate,
+    shelveTemplate,
     exportTemplate,
     importFromNode,
     setBackupsNode,

@@ -88,7 +88,12 @@ export function sanitizeConfig(raw: unknown): { config: Config; problems: string
         problems.push(`忽略了一条 settings/env 不完整的模板：${name}`)
         continue
       }
-      config.profiles[name] = { credentialKey: item.credentialKey as CredentialKey, settings: item.settings }
+      config.profiles[name] = {
+        credentialKey: item.credentialKey as CredentialKey,
+        settings: item.settings,
+        // Only the word `true` shelves a template; anything else is read as "not shelved".
+        ...(item.shelved === true ? { shelved: true as const } : {})
+      }
     }
   }
 

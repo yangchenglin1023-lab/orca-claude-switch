@@ -166,12 +166,17 @@ test('sanitizeConfig keeps what is usable and names what it drops', () => {
     profiles: {
       good: { credentialKey: 'ANTHROPIC_AUTH_TOKEN', settings: { env: {} } },
       badKey: { credentialKey: 'X', settings: { env: {} } },
-      noEnv: { credentialKey: 'ANTHROPIC_API_KEY', settings: {} }
+      noEnv: { credentialKey: 'ANTHROPIC_API_KEY', settings: {} },
+      shelved: { credentialKey: 'ANTHROPIC_API_KEY', settings: { env: {} }, shelved: true },
+      notQuite: { credentialKey: 'ANTHROPIC_API_KEY', settings: { env: {} }, shelved: 'yes' }
     },
     options: { preserveRemote: false, concurrency: 99, timeoutSeconds: 'x' }
   })
   assert.deepEqual(config.nodes, [{ name: 'ok', host: 'h', user: 'u', port: 22, identityFile: '', remoteHome: '' }])
-  assert.deepEqual(Object.keys(config.profiles), ['good'])
+  assert.deepEqual(Object.keys(config.profiles), ['good', 'shelved', 'notQuite'])
+  // A template in the holding shelf stays there; only the word `true` shelves one.
+  assert.deepEqual(config.profiles.shelved, { credentialKey: 'ANTHROPIC_API_KEY', settings: { env: {} }, shelved: true })
+  assert.deepEqual(config.profiles.notQuite, { credentialKey: 'ANTHROPIC_API_KEY', settings: { env: {} } })
   assert.deepEqual(config.options, { preserveRemote: false, concurrency: 16, timeoutSeconds: 60 })
   assert.equal(problems.length, 7)
 })

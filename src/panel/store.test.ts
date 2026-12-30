@@ -280,6 +280,66 @@ test('a server that is not in the SSH config asks for its address instead of bec
   h.store.dispose()
 })
 
+test('a template in the holding shelf is never the chosen one, and goes to the shelf and back', async () => {
+  const profiles: StateView['profiles'] = [
+    { ...KIMI, name: 'old', shelved: true },
+    { ...KIMI },
+    { ...GLM }
+  ]
+  const h = harness({
+    'cs.state': () => ({ ...VIEW, profiles: structuredClone(profiles) }),
+    'cs.profile.shelve': (input) => {
+      const { name, shelved } = input as { name: string; shelved: boolean }
+      const profile = profiles.find((item) => item.name === name)!
+      if (shelved) profile.shelved = true
+      else delete profile.shelved
+      return { ...VIEW, profiles: structuredClone(profiles) }
+    }
+  })
+  await h.store.init()
+  // The first template in use is the stand-in, not the shelved one that comes before it.
+  assert.equal(h.store.chosenProfile(), 'kimi')
+  h.store.setProfile('old')
+  assert.equal(h.store.chosenProfile(), 'kimi')
+
+  await h.store.shelveTemplate('kimi', true)
+  assert.deepEqual(h.of('cs.profile.shelve'), [{ name: 'kimi', shelved: true }])
+  assert.equal(h.store.S.view?.profiles[1]!.shelved, true)
+  assert.equal(h.store.S.toasts.at(-1)?.text, '已把 kimi 放进暂存夹')
+  assert.equal(h.store.S.toasts.at(-1)?.tone, 'neutral')
+  // A template that was chosen and is then shelved is no longer the chosen one.
+  h.store.setProfile('glm')
+  await h.store.shelveTemplate('glm', true)
+  assert.equal(h.store.S.profile, '')
+  assert.deepEqual(h.store.chosenProfile(), '')
+
+  await h.store.shelveTemplate('glm', false)
+  assert.deepEqual(h.of('cs.profile.shelve').at(-1), { name: 'glm', shelved: false })
+  assert.equal('shelved' in h.store.S.view!.profiles[2]!, false)
+  assert.equal(h.store.S.toasts.at(-1)?.text, 'glm 已恢复使用')
+  assert.equal(h.store.chosenProfile(), 'glm')
+
+  // The shelf on the templates tab folds and unfolds.
+  assert.equal(h.store.S.shelfOpen, false)
+  h.store.toggleShelf()
+  assert.equal(h.store.S.shelfOpen, true)
+  h.store.toggleShelf()
+  assert.equal(h.store.S.shelfOpen, false)
+
+  // A refusal is said, not thrown.
+  const failing = harness({
+    'cs.profile.shelve': () => {
+      throw new Error('没有这个模板：nope')
+    }
+  })
+  await failing.store.init()
+  await failing.store.shelveTemplate('nope', true)
+  assert.equal(failing.store.S.banner?.title, '暂存失败')
+  assert.match(failing.store.S.banner?.text ?? '', /没有这个模板/)
+  h.store.dispose()
+  failing.store.dispose()
+})
+
 test('going to another tab carries the node along', async () => {
   const h = harness({ 'cs.backups.list': () => ({ name: 'build-box', items: [], settingsPath: '/p', claudeJsonPath: '/c' }) })
   await h.store.init()
